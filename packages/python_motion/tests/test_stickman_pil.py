@@ -127,12 +127,18 @@ def test_detective_silhouette_covers_more_ink_than_the_idle_stroke():
     assert detective_ink > idle_ink
 
 
-def test_torso_core_stays_at_least_four_pixels_after_lanczos():
-    frame = rgb(renderer().render(request(pose="idle")))
-    row = frame[int(frame.shape[0] * 0.62)]
-    dark = np.all(row.astype(np.int16) < 80, axis=1)
-    runs = _runs(dark)
-    assert max(runs, default=0) >= 4
+def test_strokes_stay_at_the_minimum_after_lanczos():
+    engine = renderer()
+    for width, height, minimum in ((1280, 720, 6), (1920, 1080, 9)):
+        frame = engine.render(request(pose="idle", width=width, height=height))
+        pixels = rgb(frame)
+        head_row = int(round(frame.sockets.head[1] / _stick.SUPERSAMPLE))
+        ring = _runs(np.all(pixels[head_row].astype(np.int16) < 80, axis=1))
+        assert len(ring) >= 2
+        assert min(ring[0], ring[-1]) >= minimum
+        hip_row = int(round(frame.sockets.hip[1] / _stick.SUPERSAMPLE)) - 4
+        torso = _runs(np.all(pixels[hip_row].astype(np.int16) < 80, axis=1))
+        assert max(torso, default=0) >= minimum
 
 
 def test_crimson_props_are_remapped_for_flow_and_kept_when_the_guard_is_off(caplog):

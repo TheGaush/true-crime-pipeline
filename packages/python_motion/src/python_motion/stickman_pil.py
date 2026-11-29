@@ -143,7 +143,8 @@ class StickmanRenderer:
         big = (width * SUPERSAMPLE, height * SUPERSAMPLE)
         plate = Image.new("RGB", big, background)
         draw = ImageDraw.Draw(plate)
-        stroke = stroke_px(height) * SUPERSAMPLE
+        # Pad one output pixel so Lanczos does not eat the 6px / 9px floor.
+        stroke = stroke_px(height) * SUPERSAMPLE + SUPERSAMPLE
         ink = _figure_ink(background)
         _draw_stage(draw, request, sockets, big, stroke, warnings)
         _draw_figure(draw, sockets, stroke, ink, request.pose == "detective_silhouette", big)
@@ -311,7 +312,7 @@ def _draw_stage(
     width, height = big
     ground = int(height * 0.86)
     slate = _sample(SLATE, SUPERSAMPLE)
-    draw.line([(int(width * 0.12), ground), (int(width * 0.88), ground)], fill=slate, width=max(stroke // 2, 2))
+    draw.line([(int(width * 0.12), ground), (int(width * 0.88), ground)], fill=slate, width=stroke)
     if request.pose in {"doorway_entry"}:
         _doorway(draw, width, height, stroke)
     if request.pose in {"seated", "evidence_hold"}:
@@ -352,7 +353,7 @@ def _draw_figure(
         draw.ellipse(box, fill=color)
         _fedora(draw, sockets.head, radius, color)
     else:
-        draw.ellipse(box, outline=color, width=max(width // 2, 2))
+        draw.ellipse(box, outline=color, width=width)
 
 
 def _doorway(draw: ImageDraw.ImageDraw, width: int, height: int, stroke: int) -> None:
