@@ -53,6 +53,7 @@ def test_all_ten_cues_are_48k_pcm_under_the_peak_ceiling(tmp_path: Path):
             assert header.getframerate() == 48_000
             assert header.getcomptype() == "NONE"
         hashes[cue] = first.sha256
+        assert first.cache_key == (cue, 7, first.duration_ms)
         assert f"__s7__d{first.duration_ms}__" in Path(first.path).name
     assert len(hashes) == 10
     assert len(set(hashes.values())) == 10
@@ -137,6 +138,20 @@ def test_ffprobe_reads_pcm_s16le(tmp_path: Path):
     assert stream["codec_name"] == "pcm_s16le"
     assert stream["sample_rate"] == "48000"
     assert stream["channels"] == 1
+
+
+def test_adsr_holds_sustain_and_short_cues_keep_a_one_ms_onset():
+    envelope = _sfx.adsr_envelope(4800, 48_000, 10.0, 20.0, 0.5, 30.0)
+    assert envelope.shape == (4800,)
+    assert envelope[0] == 0.0
+    assert envelope[-1] == 0.0
+    assert float(np.max(envelope)) == pytest.approx(1.0)
+    assert np.all(envelope[2000:3000] == 0.5)
+    short = 25 * 48
+    fade_in, fade_out = _sfx.fade_sample_counts(short)
+    assert fade_in == 48
+    assert fade_out == min(240, short // 4)
+    assert _sfx.fade_sample_counts(200 * 48) == (240, 240)
 
 
 def _half_peak_delta(pcm: np.ndarray) -> float:
