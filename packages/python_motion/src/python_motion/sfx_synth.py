@@ -1,8 +1,9 @@
 """Procedural 48 kHz documentary cues.
 
 Ten cues are synthesized from oscillators and noise. Nothing is read from a
-sound library. A 20 Hz high-pass, short fades, and a -3 dBFS peak ceiling
-run on every cue. Siren sweeps and ringing emergency tones are not generated.
+sound library. Each cue passes through an ADSR envelope, a 20 Hz high-pass,
+edge fades, and a -3 dBFS peak ceiling. Siren sweeps and ringing emergency
+tones are not generated.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ DC_LIMIT = 0.001
 HIGHPASS_HZ = 20.0
 FADE_MS = 5.0
 ONSET_MS = 1.0
+SHORT_CUE_MS = 40.0
 
 CUE_IDS = (
     "typewriter_key",
@@ -117,10 +119,16 @@ class SfxCue:
     peak_dbfs: float
     dc_offset: float
     warnings: tuple[dict[str, str], ...]
+    cache_key: tuple[str, int, int]
 
 
 class SfxSynthesizer:
-    """Synthesize one cue and cache the WAV by cue, seed, and duration."""
+    """Synthesize one cue.
+
+    ``SfxCue.cache_key`` is ``(cue_type, seed, duration_ms)``. The WAV name
+    also records intensity and channel count so those variants do not share
+    a file. Pass ``cache_dir``; tests should use a temporary directory.
+    """
 
     def synthesize(self, request: SfxRequest) -> SfxCue:
         resolved, warnings = resolve_cue(request.cue_type)
@@ -132,7 +140,7 @@ class SfxSynthesizer:
         if cache_path is not None and cache_path.is_file():
             pcm = _read_pcm(cache_path, channels)
             wav_bytes = cache_path.read_bytes()
-            return _finish(resolved, request.cue_type, duration_ms, channels, pcm, wav_bytes, cache_path, True, warnings)
+            return _finish(resolved, request.cue_type, duration_ms, seed, channels, pcm, wav_bytes, cache_path, True, warnings)
         pcm = _render(resolved, duration_ms, seed, intensity, channels)
         wav_bytes = _wav_bytes(pcm)
         if cache_path is not None:
@@ -140,7 +148,7 @@ class SfxSynthesizer:
             tmp = cache_path.with_suffix(".tmp")
             tmp.write_bytes(wav_bytes)
             tmp.replace(cache_path)
-        return _finish(resolved, request.cue_type, duration_ms, channels, pcm, wav_bytes, cache_path, False, warnings)
+        return _finish(resolved, request.cue_type, duration_ms, seed, channels, pcm, wav_bytes, cache_path, False, warnings)
 
 
 def resolve_cue(cue_type: str) -> tuple[str, list[dict[str, str]]]:
@@ -190,8 +198,12 @@ def _render(cue: str, duration_ms: int, seed: int, intensity: float, channels: i
     count = max(1, int(round(duration_ms * SAMPLE_RATE_HZ / 1000.0)))
     rng = Generator(PCG64(seed))
     raw = _CUE_FN[cue](count, rng, intensity)
-    blocked = _highpass(raw)
-    faded = _apply_fades(blocked, cue)
+    attack_ms, decay_ms, sustain, release_ms = _ADSR[cue]
+    if count < int(SHORT_CUE_MS * SAMPLE_RATE_HZ / 1000.0) and cue in PERCUSSIVE:
+        attack_ms = min(attack_ms, ONSET_MS)
+    shaped = raw * adsr_envelope(count, SAMPLE_RATE_HZ, attack_ms, decay_ms, sustain, release_ms)
+    blocked = _highpass(shaped)
+    faded = _apply_fades(blocked)
     centered = faded - float(np.mean(faded))
     mono = _quantize(centered)
     if channels == 1:
@@ -285,6 +297,23 @@ _CUE_FN = {
     "subtle_whoosh": _whoosh,
 }
 
+# attack_ms, decay_ms, sustain, release_ms
+_ADSR = {
+    "typewriter_key": (1.0, 12.0, 0.0, 8.0),
+    "stamp_thud": (2.0, 50.0, 0.2, 60.0),
+    "paper_slide": (25.0, 30.0, 0.7, 70.0),
+    "bass_drop_hit": (3.0, 90.0, 0.3, 140.0),
+    "tension_drone_pulse": (40.0, 20.0, 0.85, 80.0),
+    "camera_shutter": (1.0, 16.0, 0.0, 20.0),
+    "redaction_swipe": (16.0, 30.0, 0.6, 55.0),
+    "map_pin_pop": (1.0, 28.0, 0.0, 18.0),
+    "police_beep_clean": (8.0, 12.0, 0.9, 24.0),
+    "subtle_whoosh": (70.0, 30.0, 0.55, 90.0),
+}
+
+if set(_CUE_FN) != set(CUE_IDS) or set(_ADSR) != set(CUE_IDS):
+    raise RuntimeError("every cue needs a builder and an ADSR profile")
+
 
 def _tone(count: int, freq: float, decay: float) -> np.ndarray:
     wave = np.sin(2.0 * math.pi * freq * _time(count))
@@ -325,20 +354,97 @@ def _highpass(samples: np.ndarray) -> np.ndarray:
         return lfilter([1.0, -1.0], [1.0, -radius], samples)
 
 
-def _apply_fades(samples: np.ndarray, cue: str) -> np.ndarray:
-    count = samples.shape[0]
-    fade_cap = max(1, count // 4)
-    fade_out = min(int(FADE_MS * SAMPLE_RATE_HZ / 1000.0), fade_cap)
-    if cue in PERCUSSIVE:
-        fade_in = min(int(ONSET_MS * SAMPLE_RATE_HZ / 1000.0), fade_cap)
+def adsr_envelope(
+    count: int,
+    sample_rate: int,
+    attack_ms: float,
+    decay_ms: float,
+    sustain: float,
+    release_ms: float,
+) -> np.ndarray:
+    """Linear ADSR. Stages shrink so attack, decay, and release fit the buffer."""
+
+    envelope = np.zeros(count, dtype=np.float64)
+    if count <= 0:
+        return envelope
+    level = float(np.clip(sustain, 0.0, 1.0))
+    attack = _ms(attack_ms, sample_rate)
+    decay = _ms(decay_ms, sample_rate)
+    release = _ms(release_ms, sample_rate)
+    attack, decay, release = _fit_stages(count, attack, decay, release)
+    cursor = 0
+    if attack:
+        envelope[:attack] = np.linspace(0.0, 1.0, attack, endpoint=False)
+        cursor = attack
+    if decay:
+        envelope[cursor : cursor + decay] = np.linspace(1.0, level, decay, endpoint=False)
+        cursor += decay
+    release_at = count - release
+    if release_at > cursor:
+        envelope[cursor:release_at] = level
+    if release:
+        origin = float(envelope[release_at - 1]) if release_at > 0 else level
+        envelope[release_at:] = np.linspace(origin, 0.0, release, endpoint=True)
+    return envelope
+
+
+def fade_sample_counts(count: int) -> tuple[int, int]:
+    """Return ``(fade_in, fade_out)``.
+
+    Cues of at least 40 ms fade 5 ms on both ends. Shorter cues keep a 1 ms
+    onset and clamp the fade-out to ``min(5 ms, count // 4)``.
+    """
+
+    if count <= 0:
+        return (0, 0)
+    five = int(round(FADE_MS * SAMPLE_RATE_HZ / 1000.0))
+    one = int(round(ONSET_MS * SAMPLE_RATE_HZ / 1000.0))
+    quarter = count // 4
+    if count < int(SHORT_CUE_MS * SAMPLE_RATE_HZ / 1000.0):
+        fade_out = min(five, quarter)
+        fade_in = min(one, quarter)
     else:
-        fade_in = min(int(FADE_MS * SAMPLE_RATE_HZ / 1000.0), fade_cap)
+        fade_in = min(five, quarter)
+        fade_out = min(five, quarter)
+    if fade_in + fade_out >= count:
+        fade_in = min(fade_in, count // 5)
+        fade_out = max(0, min(fade_out, count - fade_in - 1))
+    return (int(fade_in), int(fade_out))
+
+
+def _apply_fades(samples: np.ndarray) -> np.ndarray:
+    count = samples.shape[0]
+    fade_in, fade_out = fade_sample_counts(count)
     envelope = np.ones(count, dtype=np.float64)
-    if fade_in > 1:
+    if fade_in > 0:
         envelope[:fade_in] = np.linspace(0.0, 1.0, fade_in, endpoint=False)
-    if fade_out > 1:
+    if fade_out > 0:
         envelope[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, endpoint=True)
     return samples * envelope
+
+
+def _ms(duration_ms: float, sample_rate: int) -> int:
+    return max(0, int(round(float(duration_ms) * sample_rate / 1000.0)))
+
+
+def _fit_stages(count: int, attack: int, decay: int, release: int) -> tuple[int, int, int]:
+    attack = max(0, attack)
+    decay = max(0, decay)
+    release = max(0, release)
+    if attack + decay + release <= count:
+        return (attack, decay, release)
+    weight = attack + decay + release
+    if weight <= 0:
+        return (0, 0, 0)
+    scaled = [int(math.floor(part * count / weight)) for part in (attack, decay, release)]
+    leftover = count - sum(scaled)
+    order = sorted(range(3), key=lambda index: (attack, decay, release)[index], reverse=True)
+    for index in order:
+        if leftover <= 0:
+            break
+        scaled[index] += 1
+        leftover -= 1
+    return (scaled[0], scaled[1], scaled[2])
 
 
 def _quantize(samples: np.ndarray) -> np.ndarray:
@@ -371,6 +477,7 @@ def _finish(
     cue: str,
     requested: str,
     duration_ms: int,
+    seed: int,
     channels: int,
     pcm: np.ndarray,
     wav_bytes: bytes,
@@ -394,6 +501,7 @@ def _finish(
         peak_dbfs=peak_dbfs(pcm),
         dc_offset=dc_offset(pcm),
         warnings=tuple(warnings),
+        cache_key=(cue, seed, duration_ms),
     )
 
 
