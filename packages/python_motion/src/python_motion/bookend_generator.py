@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,9 @@ class BookendSafetyError(BookendError):
     def __init__(self, message: str, violations: list[str]) -> None:
         super().__init__("SAFETY", message)
         self.violations = violations
+        self.budget_reserved_micro_usd = 0
+        self.spend_allowed = False
+        self.network_calls = 0
 
 
 @dataclass(frozen=True)
@@ -53,6 +57,41 @@ class BookendRequest:
     keyframe_props: tuple[dict[str, str], ...] = ()
     seed: int = 0
 
+    @classmethod
+    def from_scene(cls, scene: Mapping[str, object], out_dir: str) -> BookendRequest:
+        """Build a request from a FLOW_HERO_VIDEO scene mapping."""
+        if not isinstance(scene, Mapping):
+            raise BookendError("SCENE", "scene must be an object")
+        engine = _scene_value(scene, "visual_engine")
+        if engine != "FLOW_HERO_VIDEO":
+            raise BookendError("ENGINE", "BookendGenerator only accepts FLOW_HERO_VIDEO scenes")
+        scene_id = scene.get("scene_id")
+        if not isinstance(scene_id, str):
+            raise BookendError("SCENE_ID", "scene_id is required")
+        width, height = _scene_size(scene)
+        pose = scene.get("pose", "idle")
+        phase = _as_float(scene.get("walk_phase"), 0.0)
+        actor_x = _as_float(scene.get("actor_x"), 0.5)
+        seed = scene.get("seed", 0)
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise BookendError("SEED", "seed must be an integer")
+        return cls(
+            scene_id,
+            _scene_mode(scene),
+            _scene_duration_sec(scene),
+            out_dir,
+            pose=str(pose),
+            end_pose=str(scene.get("end_pose", pose)),
+            walk_phase=phase,
+            end_walk_phase=_as_float(scene.get("end_walk_phase"), phase),
+            actor_x=actor_x,
+            end_actor_x=_as_float(scene.get("end_actor_x"), actor_x),
+            width=width,
+            height=height,
+            keyframe_props=_scene_props(scene.get("keyframe_props")),
+            seed=seed,
+        )
+
 
 @dataclass(frozen=True)
 class BookendPair:
@@ -69,6 +108,11 @@ class BookendPair:
 
 
 class BookendGenerator:
+    def __init__(self, *, validator: object | None = None) -> None:
+        self._validator = validator
+        self.budget_reserved_micro_usd = 0
+        self.network_calls = 0
+
     def generate(self, request: BookendRequest) -> BookendPair:
         mode = _mode(request.prompt_mode)
         scene_id = _scene_id(request.scene_id)
@@ -103,8 +147,7 @@ class BookendGenerator:
             warnings.append({"code": "PARALLAX", "from": "0", "to": f"{PARALLAX}"})
 
         stick = _load_sibling("stickman_pil")
-        safety = _load_sibling("safety_validator")
-        validator = safety.InputImageSafetyValidator()
+        validator = self._validator if self._validator is not None else _load_sibling("safety_validator").InputImageSafetyValidator()
         start_image = _compose(
             stick,
             request.pose,
@@ -256,6 +299,63 @@ def _same_pose(request: BookendRequest, end_x: float, end_phase: float, end_pose
         and request.walk_phase == end_phase
         and abs(request.actor_x - end_x) < 1e-6
     )
+
+
+def _as_float(value: object, default: float) -> float:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BookendError("SCENE", "numeric scene field is invalid")
+    return float(value)
+
+
+def _scene_props(value: object) -> tuple[dict[str, str], ...]:
+    if value is None:
+        return ()
+    if isinstance(value, list):
+        value = tuple(value)
+    if not isinstance(value, tuple):
+        raise BookendError("PROPS", "keyframe_props must be a list")
+    return value
+
+
+def _scene_value(scene: Mapping[str, object], name: str) -> object:
+    value = scene.get(name)
+    timeline = scene.get("timeline_spec_json")
+    if value is None and isinstance(timeline, Mapping):
+        value = timeline.get(name)
+    return value
+
+
+def _scene_mode(scene: Mapping[str, object]) -> str:
+    mode = _scene_value(scene, "prompt_mode")
+    if not isinstance(mode, str):
+        raise BookendError("PROMPT_MODE", "scene prompt_mode is required")
+    return _mode(mode)
+
+
+def _scene_duration_sec(scene: Mapping[str, object]) -> float:
+    if scene.get("duration_sec") is not None:
+        return float(scene["duration_sec"])  # type: ignore[arg-type]
+    if scene.get("duration_ms") is not None:
+        return float(scene["duration_ms"]) / 1000.0  # type: ignore[arg-type]
+    start = scene.get("timing_start_ms", scene.get("start_ms"))
+    end = scene.get("timing_end_ms", scene.get("end_ms"))
+    if start is not None and end is not None:
+        return (float(end) - float(start)) / 1000.0
+    timeline = scene.get("timeline_spec_json")
+    if isinstance(timeline, Mapping) and timeline.get("duration_frames") is not None:
+        fps = float(timeline.get("fps") or 30)
+        return float(timeline["duration_frames"]) / fps
+    raise BookendError("DURATION", "scene duration is required")
+
+
+def _scene_size(scene: Mapping[str, object]) -> tuple[int, int]:
+    width = scene.get("width", scene.get("width_px"))
+    height = scene.get("height", scene.get("height_px"))
+    if scene.get("resolution") == "1080p" or (width, height) == (1920, 1080):
+        return 1920, 1080
+    return 1280, 720
 
 
 def _mode(value: str) -> str:
