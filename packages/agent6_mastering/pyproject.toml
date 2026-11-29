@@ -1,7 +1,7 @@
 [project]
 name = "tc-agent6-mastering"
 version = "0.0.0"
-description = "Timeline ingest, loudness, and upload packaging."
+description = "Overnight documentary mastering. Ingest conforms every segment to 1920x1080 yuv420p CFR 30/1 and 48 kHz pcm_s16le."
 requires-python = ">=3.12"
 dependencies = ["numpy", "pillow", "opencv-python-headless"]
 
