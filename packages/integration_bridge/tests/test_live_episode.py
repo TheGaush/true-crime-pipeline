@@ -10,7 +10,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
-from integration_bridge.blender_scene import choose_kit, find_blender
+from integration_bridge.blender_scene import choose_kit, find_blender, render_with_blender
 from integration_bridge.live_episode import (
     LiveError,
     _picture_file,
@@ -126,6 +126,9 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "1920" in source
     assert "ILLUSTRATIVE" in source
     assert "hide_render" in source
+    assert "os.path.isfile" in source
+    assert "Arial.ttf" in source
+    assert "fonts.load" in source
 
 
 def test_choose_kit_follows_the_scene_heading():
@@ -135,6 +138,59 @@ def test_choose_kit_follows_the_scene_heading():
     assert choose_kit({"heading": "Combining Evidence", "image_prompt": "arrows"}) == "merge"
     assert choose_kit({"heading": "Building the Case File", "image_prompt": "tabs"}) == "desk"
     assert choose_kit({"heading": "Ethical Considerations", "image_prompt": "a shield"}) == "scale"
+
+
+def test_preview_renders_a_handful_of_frames():
+    import integration_bridge.live_episode as live
+
+    frames = max(live.PREVIEW_FPS * 2, int(round(live.PREVIEW_SECONDS * live.PREVIEW_FPS)))
+    assert frames <= 24
+    assert live.PREVIEW_SAMPLES <= 4
+    assert frames * 6 <= 144
+
+
+def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
+    binary = tmp_path / "blender"
+    binary.write_text(
+        "#!/bin/sh\n"
+        "echo 'Blender quit'\n"
+        "out=''\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = \"--out\" ]; then out=\"$2\"; fi\n"
+        "  shift\n"
+        "done\n"
+        "dd if=/dev/zero of=\"$out\" bs=900 count=1 status=none\n"
+        "exit 1\n",
+        encoding="utf8",
+    )
+    binary.chmod(0o755)
+    picture = tmp_path / "scene.mp4"
+    render_with_blender(str(binary), picture, 2.0, "porch", samples=4, fps=8, width=1280, height=720)
+    assert picture.is_file() and picture.stat().st_size > 800
+
+
+def test_missing_blender_picture_is_still_a_failure(tmp_path: Path):
+    binary = tmp_path / "blender"
+    binary.write_text("#!/bin/sh\necho 'Blender quit'\nexit 0\n", encoding="utf8")
+    binary.chmod(0o755)
+    with pytest.raises(RuntimeError, match="did not finish"):
+        render_with_blender(str(binary), tmp_path / "scene.mp4", 2.0, "porch")
+
+
+def test_preview_holds_the_last_frame_for_the_voice(tmp_path: Path):
+    import integration_bridge.live_episode as live
+
+    picture = tmp_path / "picture.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.5",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(picture),
+        ],
+        check=True,
+    )
+    live._hold_last_frame(picture, 1.6)
+    assert live._duration(picture) >= 1.5
 
 
 def test_find_blender_uses_the_BLENDER_variable(tmp_path: Path, monkeypatch):

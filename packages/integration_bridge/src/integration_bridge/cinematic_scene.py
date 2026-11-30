@@ -11,6 +11,7 @@ Kits: overview, porch, document, merge, desk, scale.
 """
 
 import math
+import os
 import sys
 
 try:
@@ -273,11 +274,36 @@ def hold_hidden(obj, hidden, frame):
 
 
 def swap_expression(first, second, mid):
-    """The face decal pops to a second drawing, then back. It does not morph."""
+    """The face decal pops to a second drawing and stays there. It does not morph."""
     end = scene.frame_end
-    for frame, hide_first in ((1, False), (mid, True), (end, False)):
+    for frame, hide_first in ((1, False), (mid, True), (end, True)):
         hold_hidden(first, hide_first, frame)
         hold_hidden(second, not hide_first, frame)
+
+
+def load_font():
+    """A font file that is actually on this machine. Never pack a missing Linux path."""
+    mac = (
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Verdana Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Verdana.ttf",
+        "/Library/Fonts/Arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    )
+    linux = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    )
+    ordered = mac + linux if sys.platform == "darwin" else linux + mac
+    for candidate in ordered:
+        if not os.path.isfile(candidate):
+            continue
+        try:
+            return bpy.data.fonts.load(candidate)
+        except (RuntimeError, OSError, TypeError):
+            continue
+    return None
 
 
 def caption(text, location, size=0.12, rotation=(0.0, 0.0, 0.0), surface=None):
@@ -289,17 +315,9 @@ def caption(text, location, size=0.12, rotation=(0.0, 0.0, 0.0), surface=None):
     obj.data.extrude = 0.002
     obj.data.bevel_depth = 0.0
     obj.data.resolution_u = 6
-    for candidate in (
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/Library/Fonts/Arial.ttf",
-    ):
-        try:
-            obj.data.font = bpy.data.fonts.load(candidate)
-            break
-        except RuntimeError:
-            continue
+    font = load_font()
+    if font is not None:
+        obj.data.font = font
     obj.data.materials.append(surface or INK)
     return obj
 
@@ -477,12 +495,13 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
     )
     parent_local(changed, neck, (0.0, 0.0, 0.15))
     swap_expression(head, changed, mid)
+    turned = (-0.05, 0.0, 0.26)
     pose(
         neck,
         [
             (1, (0.06, 0.0, -0.28)),
-            (mid, (-0.05, 0.0, 0.26)),
-            (end, (0.02, 0.0, -0.06)),
+            (mid, turned),
+            (end, turned),
         ],
     )
     for side, lift in ((-1.0, 1.0), (1.0, 0.55)):
@@ -494,21 +513,23 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
         parent_local(hand, shoulder, (0.0, 0.0, -arm_len - 0.015))
         outward = -side * 0.4
         if seated:
+            lifted = (-1.36, outward * 0.45, 0.0)
             pose(
                 shoulder,
                 [
                     (1, (-1.12, outward * 0.45, 0.0)),
-                    (mid, (-1.36, outward * 0.45, 0.0)),
-                    (end, (-1.18, outward * 0.45, 0.0)),
+                    (mid, lifted),
+                    (end, lifted),
                 ],
             )
         else:
+            raised = (-1.55 * lift, outward * 0.55, 0.0)
             pose(
                 shoulder,
                 [
                     (1, (-0.22 * lift, outward, 0.0)),
-                    (mid, (-1.55 * lift, outward * 0.55, 0.0)),
-                    (end, (-0.35 * lift, outward, 0.0)),
+                    (mid, raised),
+                    (end, raised),
                 ],
             )
     return root
