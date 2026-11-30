@@ -8,6 +8,7 @@ import os
 import shutil
 import ssl
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -376,6 +377,13 @@ def _moving_picture(out_dir: Path, index: int, scene: dict, voice: Path, blender
     return _blender_picture(out_dir, index, scene, voice, binary)
 
 
+# A preview is a short move, then the last frame is held for the rest of the line.
+# 8 fps for 2 seconds is 16 frames. Six scenes stay in a few minutes.
+PREVIEW_SECONDS = 2.0
+PREVIEW_FPS = 8
+PREVIEW_SAMPLES = 4
+
+
 def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary: str) -> Path:
     kit = choose_kit(scene)
     seconds = min(30.0, max(2.0, _duration(voice) + 0.25))
@@ -385,28 +393,65 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     preview = quality == "preview"
     width = 1280 if preview else 1920
     height = 720 if preview else 1080
+    render_seconds = PREVIEW_SECONDS if preview else seconds
+    fps = PREVIEW_FPS if preview else 30
+    samples = PREVIEW_SAMPLES if preview else 24
     mark = f"{CINEMATIC_VERSION}:{width}x{height}"
     fresh = stamp.is_file() and stamp.read_text(encoding="utf8").strip() == mark
     if fresh and _long_enough(picture) and _duration(picture) + 0.05 >= seconds:
         print(f"Scene {index} of {SCENE_COUNT}: using the cinematic scene already rendered.", flush=True)
         return picture
-    print(f"Scene {index} of {SCENE_COUNT}: rendering the cinematic scene in Blender ({kit}).", flush=True)
+    frames = max(fps * 2, int(round(render_seconds * fps)))
+    print(
+        f"Scene {index} of {SCENE_COUNT}: rendering {frames} frames in Blender ({kit}).",
+        flush=True,
+    )
     try:
         render_with_blender(
             binary,
             picture,
-            seconds,
+            render_seconds,
             kit,
-            samples=12 if preview else 24,
-            fps=30,
+            samples=samples,
+            fps=fps,
             width=width,
             height=height,
             heading=str(scene.get("heading", "Scene")),
         )
     except RuntimeError as exc:
         raise LiveError(str(exc)) from exc
+    if preview:
+        _hold_last_frame(picture, seconds)
+    print(f"Scene {index} of {SCENE_COUNT}: Blender finished the {kit} scene.", flush=True)
     stamp.write_text(mark + "\n", encoding="utf8")
     return picture
+
+
+def _hold_last_frame(picture: Path, seconds: float) -> None:
+    """Keep the picture playing for the whole spoken line. The move itself stays short."""
+    length = _duration(picture)
+    extra = seconds - length
+    if extra <= 0.05:
+        return
+    held = picture.with_name(picture.name + ".hold.mp4")
+    if _has_filter("tpad"):
+        command = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(picture),
+            "-vf", f"tpad=stop_mode=clone:stop_duration={extra:.3f}",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            str(held),
+        ]
+    else:
+        command = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-stream_loop", "-1", "-i", str(picture),
+            "-t", f"{seconds:.3f}",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            str(held),
+        ]
+    _ffmpeg(command)
+    held.replace(picture)
 
 
 def _illustrated_picture(out_dir: Path, index: int, scene: dict, voice: Path) -> Path:
@@ -689,8 +734,8 @@ def _note_missing_drawtext() -> None:
         return
     _drawtext_note_sent = True
     print(
-        "This ffmpeg was built without the drawtext filter, so the heading stays off the picture. "
-        "The picture and the voice are still in the scene.",
+        "This ffmpeg was built without the drawtext filter, so ffmpeg does not add a second heading. "
+        "The heading is already in the Blender picture.",
         flush=True,
     )
 
@@ -714,11 +759,18 @@ def _filter_text(value: str) -> str:
 
 
 def _font() -> str | None:
-    for candidate in (
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    mac = (
         "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/Supplemental/Verdana.ttf",
         "/Library/Fonts/Arial.ttf",
-    ):
+    )
+    linux = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    )
+    ordered = mac + linux if sys.platform == "darwin" else linux + mac
+    for candidate in ordered:
         if Path(candidate).is_file():
             return candidate
     return None

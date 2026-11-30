@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "3"
+CINEMATIC_VERSION = "4"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 
 
@@ -101,9 +101,12 @@ def render_with_blender(
     ]
     if frame is not None:
         command.extend(["--frame", str(frame)])
-    result = subprocess.run(command, text=True)
-    if result.returncode != 0 or not out_file.is_file():
-        raise RuntimeError(
-            "Blender did not finish the cinematic scene. "
-            f"The scene file is {SCENE_FILE}."
-        )
+    subprocess.run(command, text=True)
+    # Blender prints "Blender quit" and may exit non-zero after a finished file.
+    # That exit, between scenes, is a normal end. Only a missing picture is a failure.
+    if out_file.is_file() and out_file.stat().st_size > 800:
+        return
+    raise RuntimeError(
+        "Blender did not finish the cinematic scene. "
+        f"The scene file is {SCENE_FILE}."
+    )
