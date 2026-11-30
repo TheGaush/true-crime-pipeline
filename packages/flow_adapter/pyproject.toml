@@ -1,7 +1,7 @@
 [project]
 name = "tc-flow-adapter"
 version = "0.0.0"
-description = "Offline-first hero clip backend with a durable spend ledger."
+description = "Offline FlowAssetBackend protocol. Model ids and planning rates load from providers.yaml; paid dispatch goes through an injected transport."
 requires-python = ">=3.12"
 dependencies = []
 
