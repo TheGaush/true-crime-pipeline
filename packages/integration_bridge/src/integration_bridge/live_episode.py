@@ -383,10 +383,13 @@ def _moving_picture(out_dir: Path, index: int, scene: dict, voice: Path, blender
     return _blender_picture(out_dir, index, scene, voice, binary)
 
 
-# Preview covers the whole spoken line at 12 fps and 4 samples.
-# An 18 second line is about 216 frames, not 540 frames at 30 fps.
-PREVIEW_FPS = 12
+# The preview draws 24 frames a second so six scenes stay finishable.
+# An 18 second line is about 432 Blender frames, not 1,080 frames at 60 fps.
+# The file you open still plays at 60. A final render draws every frame at 60.
+PREVIEW_FPS = 24
 PREVIEW_SAMPLES = 4
+PLAYBACK_FPS = 60
+FINAL_FPS = 60
 
 
 def preview_frames(seconds: float) -> int:
@@ -404,7 +407,7 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     width = 1280 if preview else 1920
     height = 720 if preview else 1080
     render_seconds = seconds
-    fps = PREVIEW_FPS if preview else 30
+    fps = PREVIEW_FPS if preview else FINAL_FPS
     samples = PREVIEW_SAMPLES if preview else 24
     mark = f"{CINEMATIC_VERSION}:{width}x{height}"
     fresh = stamp.is_file() and stamp.read_text(encoding="utf8").strip() == mark
@@ -412,10 +415,19 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
         print(f"Scene {index} of {SCENE_COUNT}: using the cinematic scene already rendered.", flush=True)
         return picture
     frames = preview_frames(render_seconds) if preview else max(fps * 2, int(round(render_seconds * fps)))
-    print(
-        f"Scene {index} of {SCENE_COUNT}: rendering {frames} frames in Blender from this line. The camera keeps moving.",
-        flush=True,
-    )
+    if preview:
+        print(
+            f"Scene {index} of {SCENE_COUNT}: Blender draws {frames} frames at {PREVIEW_FPS} fps from this line. "
+            f"The preview file plays at {PLAYBACK_FPS} fps. "
+            f"A final render, without LIVE_QUALITY=preview, draws every frame at {FINAL_FPS} fps.",
+            flush=True,
+        )
+    else:
+        print(
+            f"Scene {index} of {SCENE_COUNT}: Blender draws {frames} frames at {FINAL_FPS} fps from this line. "
+            f"The file plays at {PLAYBACK_FPS} fps.",
+            flush=True,
+        )
     try:
         render_with_blender(
             binary,
@@ -474,7 +486,7 @@ def render_motion(video: Path, voice: Path, clip: Path, heading: str) -> None:
         "-i", str(voice),
         "-t", f"{duration:.3f}",
         "-vf", _scene_filter(heading),
-        "-r", "30",
+        "-r", str(PLAYBACK_FPS),
         *_delivery_video_args(),
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
         "-shortest",
@@ -490,11 +502,11 @@ def render_scene(image: Path, voice: Path, clip: Path, heading: str) -> None:
     video_filter = _scene_filter(heading)
     command = [
         "ffmpeg", "-y", "-loglevel", "error",
-        "-loop", "1", "-framerate", "30", "-i", str(image),
+        "-loop", "1", "-framerate", str(PLAYBACK_FPS), "-i", str(image),
         "-i", str(voice),
         "-t", f"{duration:.3f}",
         "-vf", video_filter,
-        "-r", "30",
+        "-r", str(PLAYBACK_FPS),
         *_delivery_video_args(),
         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k",
         "-shortest",
