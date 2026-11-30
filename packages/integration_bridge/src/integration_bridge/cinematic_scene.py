@@ -273,10 +273,12 @@ def hold_hidden(obj, hidden, frame):
     obj.keyframe_insert(data_path="hide_viewport", frame=frame)
 
 
-def swap_expression(first, second, mid):
-    """The face decal pops to a second drawing and stays there. It does not morph."""
+def swap_expression(first, second, _mid):
+    """The face decal pops more than once, so it keeps changing through the line."""
     end = scene.frame_end
-    for frame, hide_first in ((1, False), (mid, True), (end, True)):
+    early = max(2, end // 3)
+    late = max(early + 1, (2 * end) // 3)
+    for frame, hide_first in ((1, False), (early, True), (late, False), (end, True)):
         hold_hidden(first, hide_first, frame)
         hold_hidden(second, not hide_first, frame)
 
@@ -495,13 +497,12 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
     )
     parent_local(changed, neck, (0.0, 0.0, 0.15))
     swap_expression(head, changed, mid)
-    turned = (-0.05, 0.0, 0.26)
     pose(
         neck,
         [
             (1, (0.06, 0.0, -0.28)),
-            (mid, turned),
-            (end, turned),
+            (mid, (-0.05, 0.0, 0.26)),
+            (end, (0.1, 0.0, -0.22)),
         ],
     )
     for side, lift in ((-1.0, 1.0), (1.0, 0.55)):
@@ -513,23 +514,21 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
         parent_local(hand, shoulder, (0.0, 0.0, -arm_len - 0.015))
         outward = -side * 0.4
         if seated:
-            lifted = (-1.36, outward * 0.45, 0.0)
             pose(
                 shoulder,
                 [
                     (1, (-1.12, outward * 0.45, 0.0)),
-                    (mid, lifted),
-                    (end, lifted),
+                    (mid, (-1.36, outward * 0.45, 0.0)),
+                    (end, (-0.7, outward * 1.1, 0.0)),
                 ],
             )
         else:
-            raised = (-1.55 * lift, outward * 0.55, 0.0)
             pose(
                 shoulder,
                 [
                     (1, (-0.22 * lift, outward, 0.0)),
-                    (mid, raised),
-                    (end, raised),
+                    (mid, (-1.55 * lift, outward * 0.55, 0.0)),
+                    (end, (-0.4 * lift, outward * 1.5, 0.0)),
                 ],
             )
     return root

@@ -377,11 +377,15 @@ def _moving_picture(out_dir: Path, index: int, scene: dict, voice: Path, blender
     return _blender_picture(out_dir, index, scene, voice, binary)
 
 
-# A preview is a short move, then the last frame is held for the rest of the line.
-# 8 fps for 2 seconds is 16 frames. Six scenes stay in a few minutes.
-PREVIEW_SECONDS = 2.0
-PREVIEW_FPS = 8
+# Preview covers the whole spoken line at 6 fps and 4 samples.
+# An 18 second line is about 108 frames, not 540 frames at 30 fps.
+PREVIEW_FPS = 6
 PREVIEW_SAMPLES = 4
+
+
+def preview_frames(seconds: float) -> int:
+    """How many Blender frames a preview renders for a line of this length."""
+    return max(PREVIEW_FPS * 2, int(round(max(2.0, seconds) * PREVIEW_FPS)))
 
 
 def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary: str) -> Path:
@@ -393,7 +397,7 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     preview = quality == "preview"
     width = 1280 if preview else 1920
     height = 720 if preview else 1080
-    render_seconds = PREVIEW_SECONDS if preview else seconds
+    render_seconds = seconds
     fps = PREVIEW_FPS if preview else 30
     samples = PREVIEW_SAMPLES if preview else 24
     mark = f"{CINEMATIC_VERSION}:{width}x{height}"
@@ -401,9 +405,9 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     if fresh and _long_enough(picture) and _duration(picture) + 0.05 >= seconds:
         print(f"Scene {index} of {SCENE_COUNT}: using the cinematic scene already rendered.", flush=True)
         return picture
-    frames = max(fps * 2, int(round(render_seconds * fps)))
+    frames = preview_frames(render_seconds) if preview else max(fps * 2, int(round(render_seconds * fps)))
     print(
-        f"Scene {index} of {SCENE_COUNT}: rendering {frames} frames in Blender ({kit}).",
+        f"Scene {index} of {SCENE_COUNT}: rendering {frames} frames in Blender ({kit}). The camera keeps moving.",
         flush=True,
     )
     try:
@@ -420,38 +424,9 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
         )
     except RuntimeError as exc:
         raise LiveError(str(exc)) from exc
-    if preview:
-        _hold_last_frame(picture, seconds)
     print(f"Scene {index} of {SCENE_COUNT}: Blender finished the {kit} scene.", flush=True)
     stamp.write_text(mark + "\n", encoding="utf8")
     return picture
-
-
-def _hold_last_frame(picture: Path, seconds: float) -> None:
-    """Keep the picture playing for the whole spoken line. The move itself stays short."""
-    length = _duration(picture)
-    extra = seconds - length
-    if extra <= 0.05:
-        return
-    held = picture.with_name(picture.name + ".hold.mp4")
-    if _has_filter("tpad"):
-        command = [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-i", str(picture),
-            "-vf", f"tpad=stop_mode=clone:stop_duration={extra:.3f}",
-            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            str(held),
-        ]
-    else:
-        command = [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-stream_loop", "-1", "-i", str(picture),
-            "-t", f"{seconds:.3f}",
-            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            str(held),
-        ]
-    _ffmpeg(command)
-    held.replace(picture)
 
 
 def _illustrated_picture(out_dir: Path, index: int, scene: dict, voice: Path) -> Path:

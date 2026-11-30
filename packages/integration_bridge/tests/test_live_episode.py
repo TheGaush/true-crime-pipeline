@@ -140,13 +140,14 @@ def test_choose_kit_follows_the_scene_heading():
     assert choose_kit({"heading": "Ethical Considerations", "image_prompt": "a shield"}) == "scale"
 
 
-def test_preview_renders_a_handful_of_frames():
+def test_preview_keeps_moving_for_the_whole_line():
     import integration_bridge.live_episode as live
 
-    frames = max(live.PREVIEW_FPS * 2, int(round(live.PREVIEW_SECONDS * live.PREVIEW_FPS)))
-    assert frames <= 24
+    frames = live.preview_frames(18)
+    assert frames >= 72
+    assert frames < 180
     assert live.PREVIEW_SAMPLES <= 4
-    assert frames * 6 <= 144
+    assert not hasattr(live, "_hold_last_frame")
 
 
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
@@ -175,22 +176,6 @@ def test_missing_blender_picture_is_still_a_failure(tmp_path: Path):
     binary.chmod(0o755)
     with pytest.raises(RuntimeError, match="did not finish"):
         render_with_blender(str(binary), tmp_path / "scene.mp4", 2.0, "porch")
-
-
-def test_preview_holds_the_last_frame_for_the_voice(tmp_path: Path):
-    import integration_bridge.live_episode as live
-
-    picture = tmp_path / "picture.mp4"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.5",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(picture),
-        ],
-        check=True,
-    )
-    live._hold_last_frame(picture, 1.6)
-    assert live._duration(picture) >= 1.5
 
 
 def test_find_blender_uses_the_BLENDER_variable(tmp_path: Path, monkeypatch):
