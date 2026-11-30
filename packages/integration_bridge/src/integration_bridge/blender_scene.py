@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "5"
+CINEMATIC_VERSION = "6"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 
 
@@ -60,6 +60,13 @@ def find_blender() -> str | None:
     return shutil.which("blender")
 
 
+def spoken_line(scene: dict) -> str:
+    """The words this shot has to show: heading, narration, and picture sentence."""
+    raw = " ".join(str(scene.get(key, "")) for key in ("heading", "narration", "image_prompt"))
+    cleaned = "".join(character if character.isalnum() or character == " " else " " for character in raw)
+    return " ".join(cleaned.split())[:480]
+
+
 def render_with_blender(
     binary: str,
     out_file: Path,
@@ -72,6 +79,7 @@ def render_with_blender(
     height: int = 1080,
     frame: int | None = None,
     heading: str = "Scene",
+    line: str = "",
 ) -> None:
     """Render one cinematic scene. A PNG path, or frame, renders a single still."""
     out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -98,6 +106,8 @@ def render_with_blender(
         str(height),
         "--heading",
         " ".join(heading.split())[:28] or "Scene",
+        "--line",
+        spoken_line({"narration": line}) or "Scene",
     ]
     if frame is not None:
         command.extend(["--frame", str(frame)])

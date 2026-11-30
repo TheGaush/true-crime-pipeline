@@ -40,6 +40,7 @@ frame_flag = flag("--frame", "")
 heading = " ".join(
     "".join(character if character.isalnum() or character == " " else " " for character in flag("--heading", "Scene")).split()
 )[:28] or "Scene"
+line = " ".join(flag("--line", "").split())[:480]
 if kit not in ("overview", "porch", "document", "merge", "desk", "scale"):
     kit = "overview"
 
@@ -572,37 +573,33 @@ def panel(name, location, _rotation, width, height, tint, glow, heights, label):
 
 
 def statement(name, location, _rotation):
-    """A glowing page facing the camera, with the label and redaction bars in front of the glass."""
-    x, y, z = location
-    board = mesh("box", f"{name} board", (x, y, z), (0.92, 0.04, 1.15), BEZEL, bevel=0.004)
-    mesh(
-        "box",
-        f"{name} glass",
-        (x, y - 0.045, z),
-        (0.82, 0.012, 1.02),
-        material(f"{name} glass mat", (0.16, 0.06, 0.015), 0.35, emission=9.0, glow=ORANGE),
-        bevel=0.0,
+    """A glowing page. Every mark is parented, so a later move keeps the page in one piece."""
+    root = empty(f"{name} page", location)
+    parent_local(mesh("box", f"{name} board", (0, 0, 0), (0.92, 0.04, 1.15), BEZEL, bevel=0.004), root, (0.0, 0.0, 0.0))
+    parent_local(
+        mesh(
+            "box",
+            f"{name} glass",
+            (0, 0, 0),
+            (0.82, 0.012, 1.02),
+            material(f"{name} glass mat", (0.16, 0.06, 0.015), 0.35, emission=9.0, glow=ORANGE),
+            bevel=0.0,
+        ),
+        root,
+        (0.0, -0.045, 0.0),
     )
     for index in range(5):
-        mesh(
-            "box",
-            f"{name} line {index}",
-            (x, y - 0.06, z + 0.28 - index * 0.14),
-            (0.62, 0.008, 0.016),
-            ORANGE_GLOW,
-            bevel=0.0,
+        parent_local(
+            mesh("box", f"{name} line {index}", (0, 0, 0), (0.62, 0.008, 0.016), ORANGE_GLOW, bevel=0.0),
+            root,
+            (0.0, -0.06, 0.28 - index * 0.14),
         )
-    for index, width in enumerate((0.5, 0.42, 0.36)):
-        mesh(
-            "box",
-            f"{name} redaction {index}",
-            (x, y - 0.07, z + 0.16 - index * 0.22),
-            (width, 0.01, 0.05),
-            INK,
-            bevel=0.0,
-        )
-    caption("STATEMENT", (x - 0.28, y - 0.14, z + 0.4), 0.06, (math.radians(78), 0.0, 0.0), ORANGE_GLOW)
-    return board
+    parent_local(
+        caption("STATEMENT", (0, 0, 0), 0.06, (math.radians(78), 0.0, 0.0), ORANGE_GLOW),
+        root,
+        (-0.28, -0.14, 0.4),
+    )
+    return root
 
 
 def rod(name, start, end, surface):
@@ -652,17 +649,19 @@ def enclose():
 
 
 def camera_prop(location):
-    mesh("box", "Camera body", location, (0.22, 0.14, 0.14), METAL, bevel=0.008)
-    mesh(
-        "cyl",
-        "Lens",
-        (location[0], location[1] - 0.1, location[2]),
-        (0.08, 0.08, 0.14),
-        BRASS,
-        (math.radians(90), 0, 0),
-        bevel=0.0,
+    root = empty("Camera rig", location)
+    parent_local(mesh("box", "Camera body", (0, 0, 0), (0.46, 0.28, 0.3), METAL, bevel=0.01), root, (0.0, 0.0, 0.0))
+    parent_local(
+        mesh("cyl", "Lens", (0, 0, 0), (0.16, 0.16, 0.24), BRASS, (math.radians(90), 0, 0), bevel=0.0),
+        root,
+        (0.0, -0.2, 0.0),
     )
-    mesh("sphere", "Record lamp", (location[0] + 0.08, location[1] + 0.02, location[2] + 0.08), (0.035, 0.035, 0.035), RED_GLOW, bevel=0.0)
+    parent_local(
+        mesh("sphere", "Record lamp", (0, 0, 0), (0.07, 0.07, 0.07), RED_GLOW, bevel=0.0),
+        root,
+        (0.16, 0.04, 0.16),
+    )
+    return [root]
 
 
 def folder(location):
@@ -742,6 +741,154 @@ def fly(camera, focus, radius0, radius1, z0, z1, yaw0, yaw1):
     return math.dist(end, focus)
 
 
+def says(*parts):
+    blob = line.lower()
+    return any(part in blob for part in parts)
+
+
+def drift(obj, destination, end_frame=None):
+    """Move one prop across the shot. The last frame is not a freeze of the first."""
+    end_frame = scene.frame_end if end_frame is None else end_frame
+    obj.keyframe_insert("location", frame=1)
+    obj.location = destination
+    obj.keyframe_insert("location", frame=max(2, end_frame))
+
+
+def reveal(obj, when):
+    when = max(2, min(scene.frame_end, when))
+    hold_hidden(obj, True, 1)
+    hold_hidden(obj, False, when)
+    hold_hidden(obj, False, scene.frame_end)
+
+
+def pop_label(text, location, when, surface=None):
+    obj = caption(text, location, 0.05, (math.radians(78), 0.0, 0.0), surface or GOLD_GLOW)
+    reveal(obj, when)
+    return obj
+
+
+def slide_bars(page):
+    """Black bars travel onto the page, which is the redaction the line describes."""
+    end = scene.frame_end
+    for index, width in enumerate((0.48, 0.4, 0.32)):
+        bar = mesh("box", f"Slide {index}", (0, 0, 0), (width, 0.012, 0.048), INK, bevel=0.0)
+        parent_local(bar, page, (1.15, -0.08, 0.16 - index * 0.2))
+        drift(bar, (0.0, -0.08, 0.16 - index * 0.2), int(end * (0.4 + index * 0.18)))
+
+
+def add_balance():
+    mesh("box", "Plinth", (0.15, 0.05, 0.16), (1.5, 0.62, 0.28), TRIM, bevel=0.008)
+    mesh("cyl", "Post", (0.15, 0.05, 1.05), (0.05, 0.05, 1.55), BRASS, bevel=0.0)
+    rig = empty("ScaleRig", (0.15, 0.05, 1.85))
+    beam = mesh("box", "Beam", (0.15, 0.05, 1.85), (2.3, 0.07, 0.05), BRASS, bevel=0.004)
+    left = mesh("box", "Accuracy pan", (-0.85, 0.05, 1.5), (0.7, 0.36, 0.035), MAP, bevel=0.004)
+    right = mesh("box", "Privacy pan", (1.15, 0.05, 1.5), (0.7, 0.36, 0.035), MAP, bevel=0.004)
+    left_label = caption("ACCURACY", (-0.85, -0.16, 1.54), 0.07, (math.radians(78), 0, 0), GOLD_GLOW)
+    right_label = caption("PRIVACY", (1.15, -0.16, 1.54), 0.07, (math.radians(78), 0, 0), CYAN_GLOW)
+    bpy.context.view_layer.update()
+    for part in (beam, left, right, left_label, right_label):
+        adopt(part, rig)
+    rig.rotation_euler = (0, math.radians(-8), 0)
+    rig.keyframe_insert("rotation_euler", frame=1)
+    rig.rotation_euler = (0, math.radians(8), 0)
+    rig.keyframe_insert("rotation_euler", frame=scene.frame_end)
+
+
+def build_shot():
+    """Place only the objects this line names, and move them for the whole shot."""
+    enclose()
+    mesh("box", "Desk", (0.05, 0.02, 0.72), (2.8, 1.25, 0.07), WOOD, bevel=0.005)
+    show_camera = says("camera", "footage", "recording", "porch")
+    show_page = says("statement", "document", "redact", "page")
+    show_file = says("case file") or (says("file") and says("case"))
+    show_scale = says("ethic", "accuracy", "balance") or (says("privacy") and says("accuracy"))
+    show_synthetic = says("synthetic")
+    combine = says("combin", "merg", "synthesis", "become")
+    redact = says("redact", "remov")
+    sequence = says("sequence", "capture", "footage", "event")
+    if not any((show_camera, show_page, show_file, show_scale, show_synthetic)):
+        show_file = True
+    page = None
+    parts = []
+    folder_at = None
+    if show_scale and not combine:
+        add_balance()
+        if show_page:
+            page = statement("Statement", (-0.95, -0.15, 1.05), (0, 0, 0))
+            if redact:
+                slide_bars(page)
+        if show_synthetic:
+            mesh("box", "Synthetic card", (0.95, -0.35, 1.15), (0.62, 0.02, 0.22), BEZEL, bevel=0.004)
+            pop_label("SYNTHETIC", (0.95, -0.42, 1.15), max(2, scene.frame_end // 5), ORANGE_GLOW)
+        if says("process"):
+            pop_label("PROCESS", (0.15, -0.7, 0.95), max(2, scene.frame_end // 2), CYAN_GLOW)
+    else:
+        cursor = -0.7
+        if says("porch") and not combine:
+            mesh("box", "Door", (0.0, 0.85, 1.15), (0.9, 0.06, 2.0), DOOR, bevel=0.006)
+            mesh("box", "Porch", (0.0, -0.2, 0.08), (2.8, 1.6, 0.12), WOOD, bevel=0.004)
+        if show_camera:
+            parts = camera_prop((cursor, -0.2, 1.15))
+            cursor += 0.75
+        if show_page:
+            page = statement("Statement", (cursor, -0.05, 1.15), (0, 0, 0))
+            if redact:
+                slide_bars(page)
+            cursor += 0.8
+        if show_file:
+            folder_at = (min(cursor, 0.95), -0.2, 0.84)
+            folder(folder_at)
+        if says("organiz", "built", "building"):
+            chip = mesh("box", "Evidence chip", (-0.85, -0.45, 1.05), (0.28, 0.02, 0.16), CYAN_GLOW, bevel=0.0)
+            drift(chip, (0.75, -0.15, 0.92))
+        if show_synthetic:
+            mesh("box", "Synthetic card", (0.15, -0.55, 1.25), (0.7, 0.02, 0.22), BEZEL, bevel=0.004)
+            pop_label("SYNTHETIC", (0.15, -0.62, 1.25), max(2, scene.frame_end // 6), ORANGE_GLOW)
+        if combine:
+            for obj in parts:
+                drift(obj, (obj.location.x + 0.25, obj.location.y + 0.04, obj.location.z))
+            if page is not None:
+                drift(page, (page.location.x + 0.4, page.location.y, page.location.z))
+        if sequence:
+            for index in range(3):
+                card = mesh(
+                    "box",
+                    f"Event {index}",
+                    (-0.15 + index * 0.34, 0.42, 1.72),
+                    (0.26, 0.02, 0.18),
+                    ORANGE_GLOW,
+                    bevel=0.0,
+                )
+                reveal(card, int(scene.frame_end * (0.2 + index * 0.22)))
+        words = []
+        if says("time"):
+            words.append("TIME")
+        if says("location"):
+            words.append("PLACE")
+        if says("authentic"):
+            words.append("AUTHENTIC")
+        if says("privacy") and not show_scale:
+            words.append("PRIVACY")
+        if says("record"):
+            words.append("RECORD")
+        if says("evidence"):
+            words.append("EVIDENCE")
+        if says("fact"):
+            words.append("FACTS")
+        if says("tag"):
+            words.append("TAGGED")
+        for index, word in enumerate(words[:4]):
+            pop_label(word, (-0.55 + index * 0.48, -0.55, 1.22), int(scene.frame_end * (0.25 + index * 0.18)))
+        if says("cross", "link") and page is not None and parts:
+            arc("Cross reference", tuple(parts[0].location), tuple(page.location), CYAN_GLOW, 0.35)
+        elif says("link") and page is not None and folder_at is not None:
+            arc("Link", tuple(page.location), (folder_at[0], folder_at[1], folder_at[2] + 0.25), CYAN_GLOW, 0.35)
+    figure("Guide", (-1.45, -0.55, 0.0), NAVY, SKIN_LIGHT, TIE_RED, "neutral")
+    glow_light("Subject light", (0.1, -0.9, 1.2), ORANGE, 42, 0.7)
+    hero = 1.35 if show_scale and not combine else 1.15
+    return (0.15, -0.05, hero), (4.8, 4.0, 1.75, 1.52, 0.16, -0.04), 28
+
+
 mesh("plane", "Ground", (0, 0, 0), (80, 80, 1), FLOOR, bevel=0.0)
 
 look = (0.15, -0.15, 1.15)
@@ -749,115 +896,7 @@ path = (4.0, 3.05, 1.85, 1.45, 0.55, -0.35)
 lens_mm = 40
 fstop = 11.0
 
-if kit == "porch":
-    mesh("box", "House", (0, 1.2, 1.55), (6.2, 3.6, 3.1), WALL, bevel=0.01)
-    mesh("roof", "Roof", (0, 1.2, 3.45), (3.6, 2.2, 1.15), ROOF, (0, 0, math.radians(45)), bevel=0.0)
-    mesh("box", "Porch", (0, -1.55, 0.08), (6.4, 2.1, 0.16), WOOD, bevel=0.006)
-    mesh("box", "Door", (-0.2, -0.85, 1.15), (0.95, 0.06, 2.05), DOOR, bevel=0.006)
-    for side, glow in ((-1.7, GOLD_GLOW), (1.45, CYAN_GLOW)):
-        mesh("box", f"Window {side}", (side, -0.9, 1.8), (0.9, 0.05, 0.9), TRIM, bevel=0.004)
-        mesh("box", f"Pane {side}", (side, -0.94, 1.95), (0.18, 0.02, 0.16), glow, bevel=0.0)
-        mesh("box", f"Pane low {side}", (side + 0.28, -0.94, 1.62), (0.16, 0.02, 0.14), glow, bevel=0.0)
-    camera_prop((1.85, -1.15, 2.25))
-    panel("Porch cam", (1.2, -2.15, 1.15), (0, 0, 0), 0.72, 0.46, ORANGE, ORANGE_GLOW, (0.3, 0.55, 0.4, 0.8, 0.45, 0.7), "PORCH CAM")
-    mesh("cyl", "Monitor stand", (1.2, -2.05, 0.58), (0.04, 0.04, 0.85), METAL, bevel=0.0)
-    glow_light("Porch screen", (1.2, -2.45, 1.15), ORANGE, 36, 0.45)
-    figure("Resident", (-0.85, -1.75, 0.16), NAVY, SKIN_LIGHT, TIE_RED, "neutral")
-    for index, place in enumerate(((-6.5, 3.4, 1.4), (6.2, 3.6, 1.6))):
-        mesh("box", f"Block {index}", place, (3.4, 0.5, 2.6), WALL, bevel=0.0)
-        mesh("box", f"Block light {index}", (place[0], place[1] - 0.28, place[2] + 0.4), (0.35, 0.02, 0.28), GOLD_GLOW, bevel=0.0)
-    look = (-0.15, -1.35, 1.2)
-    path = (6.8, 4.3, 1.75, 1.4, 0.48, -0.22)
-    lens_mm = 35
-elif kit == "document":
-    enclose()
-    mesh("box", "Desk", (0, 0.05, 0.72), (2.3, 1.05, 0.07), WOOD, bevel=0.005)
-    statement("Statement", (0.15, 0.05, 1.2), (0, 0, 0))
-    glow_light("Statement light", (0.15, -0.85, 1.15), ORANGE, 40, 0.55)
-    bpy.ops.mesh.primitive_torus_add(major_radius=0.14, minor_radius=0.016, location=(0.72, -0.18, 0.86))
-    ring = bpy.context.object
-    ring.name = "Magnifier"
-    ring.rotation_euler = (math.radians(70), 0, math.radians(18))
-    ring.data.materials.append(BRASS)
-    try:
-        bpy.ops.object.shade_smooth()
-    except (AttributeError, TypeError, RuntimeError):
-        pass
-    mesh("cyl", "Handle", (0.92, 0.0, 0.7), (0.028, 0.028, 0.28), METAL, (math.radians(70), 0, math.radians(18)), 0.0)
-    chair("Reader", -0.78, -0.95, 0.48)
-    figure("Reader", (-0.78, -0.95, 0.48), CHARCOAL, SKIN_MID, TIE_BLUE, "stern", seated=True)
-    look = (0.0, -0.25, 1.15)
-    path = (5.4, 4.0, 1.6, 1.4, 0.18, -0.08)
-    lens_mm = 35
-elif kit == "merge":
-    enclose()
-    mesh("box", "Table", (0, 0.05, 0.72), (2.8, 1.3, 0.07), WOOD, bevel=0.006)
-    table_map(
-        "Evidence map",
-        (0.0, 0.05, 0.8),
-        ((-0.48, 0.12, "PORCH", CYAN_GLOW), (0.05, -0.16, "FILE", RED_GLOW), (0.5, 0.14, "DESK", GOLD_GLOW)),
-    )
-    panel("Evidence", (0.0, 1.85, 1.6), (0, 0, 0), 1.9, 1.05, ORANGE, ORANGE_GLOW, (0.28, 0.46, 0.38, 0.72, 0.5, 0.86, 0.64), "EVIDENCE")
-    glow_light("Evidence light", (0.0, 1.4, 1.5), ORANGE, 110, 1.3)
-    glow_light("Map light", (0.0, -0.55, 1.15), CYAN, 36, 1.0)
-    figure("Linker", (-1.2, -1.35, 0.0), BLACK, SKIN_LIGHT, TIE_GOLD, "neutral")
-    figure("Partner", (1.05, 1.2, 0.0), SLATE, SKIN_DEEP, TIE_RED, "wide")
-    look = (0.05, 0.1, 1.05)
-    path = (4.15, 4.15, 1.95, 1.55, -0.62, 0.58)
-    lens_mm = 36
-elif kit == "desk":
-    enclose()
-    mesh("box", "Desk", (0, 0.05, 0.72), (2.7, 1.15, 0.07), WOOD, bevel=0.006)
-    panel("Case file", (-0.55, 0.15, 1.18), (0, 0, 0), 0.85, 0.52, ORANGE, ORANGE_GLOW, (0.35, 0.62, 0.45, 0.88, 0.55), "CASE FILE")
-    panel("Timeline", (0.7, 0.18, 1.22), (0, 0, 0), 0.78, 0.5, CYAN, CYAN_GLOW, (0.25, 0.4, 0.7, 0.5, 0.92, 0.6), "TIMELINE")
-    panel("Board", (0.1, 1.7, 1.75), (0, 0, 0), 1.7, 0.9, RED, RED_GLOW, (0.4, 0.55, 0.48, 0.77, 0.66), "BOARD")
-    glow_light("Desk screens", (0.05, -0.4, 1.15), ORANGE, 90, 1.1)
-    glow_light("Board light", (0.1, 1.25, 1.6), RED, 40, 0.9)
-    folder((-1.05, -0.2, 0.82))
-    chair("Clerk", -0.15, -1.05, 0.48)
-    figure("Clerk", (-0.15, -1.05, 0.48), NAVY, SKIN_MID, TIE_BLUE, "neutral", seated=True)
-    look = (0.15, 0.15, 1.15)
-    path = (5.8, 4.3, 1.65, 1.42, 0.28, -0.04)
-    lens_mm = 32
-elif kit == "scale":
-    enclose()
-    mesh("box", "Plinth", (0.15, 0.05, 0.16), (1.5, 0.62, 0.28), TRIM, bevel=0.008)
-    mesh("cyl", "Post", (0.15, 0.05, 1.05), (0.05, 0.05, 1.55), BRASS, bevel=0.0)
-    rig = empty("ScaleRig", (0.15, 0.05, 1.85))
-    beam = mesh("box", "Beam", (0.15, 0.05, 1.85), (2.3, 0.07, 0.05), BRASS, bevel=0.004)
-    left = mesh("box", "Accuracy pan", (-0.85, 0.05, 1.5), (0.7, 0.36, 0.035), MAP, bevel=0.004)
-    right = mesh("box", "Privacy pan", (1.15, 0.05, 1.5), (0.7, 0.36, 0.035), MAP, bevel=0.004)
-    left_label = caption("ACCURACY", (-0.85, -0.16, 1.54), 0.08, (math.radians(78), 0, 0), GOLD_GLOW)
-    right_label = caption("PRIVACY", (1.15, -0.16, 1.54), 0.08, (math.radians(78), 0, 0), CYAN_GLOW)
-    bpy.context.view_layer.update()
-    for part in (beam, left, right, left_label, right_label):
-        adopt(part, rig)
-    rig.rotation_euler = (0, math.radians(-7), 0)
-    rig.keyframe_insert("rotation_euler", frame=1)
-    rig.rotation_euler = (0, math.radians(7), 0)
-    rig.keyframe_insert("rotation_euler", frame=scene.frame_end)
-    panel("Balance", (0.15, 1.9, 1.85), (0, 0, 0), 1.6, 0.85, CYAN, CYAN_GLOW, (0.45, 0.7, 0.4, 0.85, 0.55, 0.66), "BALANCE")
-    glow_light("Balance light", (0.15, 1.4, 1.7), CYAN, 55, 1.0)
-    figure("Weigher", (-1.75, -0.85, 0.0), CHARCOAL, SKIN_LIGHT, TIE_RED, "stern")
-    look = (0.1, 0.0, 1.4)
-    path = (4.3, 3.5, 2.05, 1.6, -0.55, 0.42)
-    lens_mm = 42
-else:
-    enclose()
-    mesh("box", "Table", (0, 0.05, 0.72), (3.0, 1.35, 0.07), WOOD, bevel=0.006)
-    table_map(
-        "Overview map",
-        (0.15, 0.08, 0.8),
-        ((-0.46, 0.1, "PORCH", CYAN_GLOW), (0.08, -0.14, "FILE", RED_GLOW), (0.48, 0.12, "DESK", GOLD_GLOW)),
-    )
-    panel("Record", (-0.65, 1.15, 1.45), (0, 0, 0), 0.95, 0.58, ORANGE, ORANGE_GLOW, (0.32, 0.5, 0.42, 0.78, 0.6, 0.9), "RECORD")
-    panel("Chart", (0.85, 1.15, 1.4), (0, 0, 0), 0.85, 0.55, CYAN, CYAN_GLOW, (0.55, 0.4, 0.72, 0.48, 0.88), "CHART")
-    glow_light("Record light", (-0.2, 0.7, 1.4), ORANGE, 95, 1.2)
-    mesh("box", "Disclosure card", (0.9, -0.28, 1.02), (0.7, 0.02, 0.28), BEZEL, bevel=0.004)
-    caption("SYNTHETIC", (0.9, -0.34, 1.0), 0.07, (math.radians(90), 0.0, 0.0), ORANGE_GLOW)
-    folder((-0.95, -0.15, 0.82))
-    figure("Host", (-1.35, -1.25, 0.0), BLACK, SKIN_MID, TIE_GOLD, "neutral")
-
+look, path, lens_mm = build_shot()
 light("AREA", "Face fill", (look[0], look[1] - 2.5, 1.95), 4, (0.5, 0.56, 0.7), 2.2, (math.radians(-82), 0, 0), shadow=False)
 key = light("SUN", "Key", (0.0, 0.0, 6.0), 3.4, (1.0, 0.93, 0.84))
 key.rotation_euler = (math.radians(42), math.radians(16), math.radians(-36))

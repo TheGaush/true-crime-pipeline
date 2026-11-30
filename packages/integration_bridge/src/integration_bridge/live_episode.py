@@ -13,7 +13,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from integration_bridge.blender_scene import CINEMATIC_VERSION, choose_kit, find_blender, render_with_blender
+from integration_bridge.blender_scene import (
+    CINEMATIC_VERSION,
+    choose_kit,
+    find_blender,
+    render_with_blender,
+    spoken_line,
+)
 from integration_bridge.infographic_motion import PICTURE_VERSION, render_infographic
 from integration_bridge.mvp_slice import REPO, screen_narration
 
@@ -377,9 +383,9 @@ def _moving_picture(out_dir: Path, index: int, scene: dict, voice: Path, blender
     return _blender_picture(out_dir, index, scene, voice, binary)
 
 
-# Preview covers the whole spoken line at 6 fps and 4 samples.
-# An 18 second line is about 108 frames, not 540 frames at 30 fps.
-PREVIEW_FPS = 6
+# Preview covers the whole spoken line at 12 fps and 4 samples.
+# An 18 second line is about 216 frames, not 540 frames at 30 fps.
+PREVIEW_FPS = 12
 PREVIEW_SAMPLES = 4
 
 
@@ -407,7 +413,7 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
         return picture
     frames = preview_frames(render_seconds) if preview else max(fps * 2, int(round(render_seconds * fps)))
     print(
-        f"Scene {index} of {SCENE_COUNT}: rendering {frames} frames in Blender ({kit}). The camera keeps moving.",
+        f"Scene {index} of {SCENE_COUNT}: rendering {frames} frames in Blender from this line. The camera keeps moving.",
         flush=True,
     )
     try:
@@ -421,6 +427,7 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
             width=width,
             height=height,
             heading=str(scene.get("heading", "Scene")),
+            line=spoken_line(scene),
         )
     except RuntimeError as exc:
         raise LiveError(str(exc)) from exc
