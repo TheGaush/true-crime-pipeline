@@ -73,6 +73,16 @@ def run_live(
     transport = post or http_post
     ask = ask_image or _ask_image_path
     stills = blender_bin == ""
+    if not stills:
+        if blender_bin and not Path(blender_bin).is_file():
+            raise LiveError(f"BLENDER is set, but that file is not there: {blender_bin}")
+        blender_bin = blender_bin or find_blender()
+        if not blender_bin:
+            raise LiveError(
+                "Blender was not found, so this preview did not draw the flat 2D scenes. "
+                "Install Blender, or set BLENDER to the app binary, for example "
+                "BLENDER=/Applications/Blender.app/Contents/MacOS/Blender"
+            )
     out_dir.mkdir(parents=True, exist_ok=True)
     scenes = _saved_scenes(out_dir, topic)
     if scenes is None:
@@ -90,9 +100,8 @@ def run_live(
             flush=True,
         )
     else:
-        picture_engine = "Blender" if (blender_bin or find_blender()) else "the illustrated fallback"
         print(
-            f"Building a cinematic scene for each line with {picture_engine}. Saved voices are reused.",
+            f"Building a cinematic scene for each line with Blender ({blender_bin}). Saved voices are reused.",
             flush=True,
         )
     clips: list[Path] = []
@@ -117,7 +126,7 @@ def run_live(
     master = out_dir / "master.mp4"
     print("Mixing the episode.", flush=True)
     concat_scenes(clips, master)
-    used_blender = not stills and bool(blender_bin or find_blender())
+    used_blender = not stills and bool(blender_bin)
     return {
         "mode": "live",
         "title": scenes[0]["heading"],
@@ -358,9 +367,13 @@ def narrate(post, api_key: str, text: str) -> bytes:
 
 def _moving_picture(out_dir: Path, index: int, scene: dict, voice: Path, blender_bin: str | None) -> Path:
     binary = blender_bin or find_blender()
-    if binary:
-        return _blender_picture(out_dir, index, scene, voice, binary)
-    return _illustrated_picture(out_dir, index, scene, voice)
+    if not binary:
+        raise LiveError(
+            "Blender was not found, so this preview did not draw the flat 2D scenes. "
+            "Install Blender, or set BLENDER to the app binary, for example "
+            "BLENDER=/Applications/Blender.app/Contents/MacOS/Blender"
+        )
+    return _blender_picture(out_dir, index, scene, voice, binary)
 
 
 def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary: str) -> Path:
@@ -368,12 +381,15 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     seconds = min(30.0, max(2.0, _duration(voice) + 0.25))
     picture = out_dir / f"scene-{index}-picture.mp4"
     stamp = picture.with_suffix(".stamp")
-    fresh = stamp.is_file() and stamp.read_text(encoding="utf8").strip() == CINEMATIC_VERSION
+    quality = os.environ.get("LIVE_QUALITY", "final").strip().lower()
+    preview = quality == "preview"
+    width = 1280 if preview else 1920
+    height = 720 if preview else 1080
+    mark = f"{CINEMATIC_VERSION}:{width}x{height}"
+    fresh = stamp.is_file() and stamp.read_text(encoding="utf8").strip() == mark
     if fresh and _long_enough(picture) and _duration(picture) + 0.05 >= seconds:
         print(f"Scene {index} of {SCENE_COUNT}: using the cinematic scene already rendered.", flush=True)
         return picture
-    quality = os.environ.get("LIVE_QUALITY", "final").strip().lower()
-    preview = quality == "preview"
     print(f"Scene {index} of {SCENE_COUNT}: rendering the cinematic scene in Blender ({kit}).", flush=True)
     try:
         render_with_blender(
@@ -383,13 +399,13 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
             kit,
             samples=12 if preview else 24,
             fps=30,
-            width=1280 if preview else 1920,
-            height=720 if preview else 1080,
+            width=width,
+            height=height,
             heading=str(scene.get("heading", "Scene")),
         )
     except RuntimeError as exc:
         raise LiveError(str(exc)) from exc
-    stamp.write_text(CINEMATIC_VERSION + "\n", encoding="utf8")
+    stamp.write_text(mark + "\n", encoding="utf8")
     return picture
 
 

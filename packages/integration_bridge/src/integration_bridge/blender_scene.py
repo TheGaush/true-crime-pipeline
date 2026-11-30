@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "2"
+CINEMATIC_VERSION = "3"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 
 
@@ -32,14 +32,31 @@ def choose_kit(scene: dict) -> str:
     return "overview"
 
 
+def _blender_candidates():
+    """Mac app bundles first, then a Homebrew or local binary that is not on PATH."""
+    roots = (Path("/Applications"), Path.home() / "Applications")
+    for root in roots:
+        yield root / "Blender.app" / "Contents" / "MacOS" / "Blender"
+        if root.is_dir():
+            for app in sorted(root.glob("Blender*.app")):
+                yield app / "Contents" / "MacOS" / "Blender"
+    yield Path("/opt/homebrew/bin/blender")
+    yield Path("/usr/local/bin/blender")
+
+
 def find_blender() -> str | None:
     """The Blender app on this machine, or nothing when it is not installed."""
     env = os.environ.get("BLENDER", "").strip()
     if env and Path(env).is_file():
         return env
-    mac = Path("/Applications/Blender.app/Contents/MacOS/Blender")
-    if mac.is_file():
-        return str(mac)
+    seen: set[str] = set()
+    for candidate in _blender_candidates():
+        key = str(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.is_file():
+            return key
     return shutil.which("blender")
 
 

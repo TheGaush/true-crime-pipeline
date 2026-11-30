@@ -243,14 +243,6 @@ def parent_local(child, parent, location, rotation=(0.0, 0.0, 0.0)):
     child.rotation_euler = rotation
 
 
-def apply_scale(obj):
-    """Bake scale so child offsets stay in meters. A scaled parent would squash them."""
-    bpy.ops.object.select_all(action="DESELECT")
-    bpy.context.view_layer.objects.active = obj
-    obj.select_set(True)
-    bpy.ops.object.transform_apply(scale=True)
-
-
 def empty(name, location, parent=None):
     obj = bpy.data.objects.new(name, None)
     scene.collection.objects.link(obj)
@@ -271,6 +263,21 @@ def pose(obj, keys):
     for frame, euler in keys:
         obj.rotation_euler = euler
         obj.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+
+def hold_hidden(obj, hidden, frame):
+    obj.hide_render = hidden
+    obj.hide_viewport = hidden
+    obj.keyframe_insert(data_path="hide_render", frame=frame)
+    obj.keyframe_insert(data_path="hide_viewport", frame=frame)
+
+
+def swap_expression(first, second, mid):
+    """The face decal pops to a second drawing, then back. It does not morph."""
+    end = scene.frame_end
+    for frame, hide_first in ((1, False), (mid, True), (end, False)):
+        hold_hidden(first, hide_first, frame)
+        hold_hidden(second, not hide_first, frame)
 
 
 def caption(text, location, size=0.12, rotation=(0.0, 0.0, 0.0), surface=None):
@@ -457,8 +464,19 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
     crown = mesh("sphere", f"{name} crown", (0, 0, 0), (radius * 2, radius * 2, radius * 2), suit, bevel=0.0)
     parent_local(crown, root, (0.0, 0.0, high - 0.012))
     neck = empty(f"{name} neck", (0.0, 0.0, high + radius - 0.04), parent=root)
+    other = {"neutral": "wide", "wide": "stern", "stern": "neutral"}.get(face, "wide")
     head = mesh("sphere", f"{name} head", (0, 0, 0), (0.38, 0.38, 0.38), face_material(f"{name} head", skin, face), bevel=0.0)
     parent_local(head, neck, (0.0, 0.0, 0.15))
+    changed = mesh(
+        "sphere",
+        f"{name} head 2",
+        (0, 0, 0),
+        (0.38, 0.38, 0.38),
+        face_material(f"{name} head 2", skin, other),
+        bevel=0.0,
+    )
+    parent_local(changed, neck, (0.0, 0.0, 0.15))
+    swap_expression(head, changed, mid)
     pose(
         neck,
         [
@@ -488,9 +506,9 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
             pose(
                 shoulder,
                 [
-                    (1, (-0.18 * lift, outward, 0.0)),
-                    (mid, (-0.9 * lift, outward * 1.2, 0.0)),
-                    (end, (-0.28 * lift, outward, 0.0)),
+                    (1, (-0.22 * lift, outward, 0.0)),
+                    (mid, (-1.55 * lift, outward * 0.55, 0.0)),
+                    (end, (-0.35 * lift, outward, 0.0)),
                 ],
             )
     return root
@@ -502,52 +520,68 @@ def chair(name, x, y, seat):
     mesh("cyl", f"{name} post", (x, y, seat * 0.46), (0.07, 0.07, seat * 0.92), CHAIR, bevel=0.0)
 
 
-def panel(name, location, rotation, width, height, tint, glow, heights, label):
-    bezel = mesh("box", f"{name} bezel", location, (width + 0.08, 0.05, height + 0.08), BEZEL, rotation, bevel=0.005)
-    apply_scale(bezel)
-    glass = mesh(
+def panel(name, location, _rotation, width, height, tint, glow, heights, label):
+    """Screen, bars, and label sit in world space. A scaled parent would squash them flat."""
+    x, y, z = location
+    bezel = mesh("box", f"{name} bezel", location, (width + 0.08, 0.05, height + 0.08), BEZEL, bevel=0.005)
+    mesh(
         "box",
         f"{name} glass",
-        (0, 0, 0),
+        (x, y - 0.05, z),
         (width, 0.012, height),
-        material(f"{name} glass mat", tuple(channel * 0.04 for channel in tint), 0.3, emission=2.2, glow=tint),
+        material(f"{name} glass mat", tuple(min(1.0, channel * 0.2) for channel in tint), 0.3, emission=10.0, glow=tint),
         bevel=0.0,
     )
-    parent_local(glass, bezel, (0.0, -0.032, 0.0))
     count = len(heights)
     span = width * 0.78
     bar_w = span / (count * 1.85)
     for index, amount in enumerate(heights):
         bar_h = max(0.03, height * 0.7 * amount)
-        bar = mesh("box", f"{name} bar {index}", (0, 0, 0), (bar_w, 0.01, bar_h), glow, bevel=0.0)
-        x = -span / 2 + (index + 0.5) * (span / count)
-        parent_local(bar, bezel, (x, -0.044, -height * 0.34 + bar_h / 2))
+        bar_x = x - span / 2 + (index + 0.5) * (span / count)
+        mesh(
+            "box",
+            f"{name} bar {index}",
+            (bar_x, y - 0.065, z - height * 0.34 + bar_h / 2),
+            (bar_w, 0.01, bar_h),
+            glow,
+            bevel=0.0,
+        )
     if label:
-        text = caption(label, (0, 0, 0), min(0.08, width * 0.14), surface=glow)
-        parent_local(text, bezel, (0.0, -0.05, height * 0.32), (math.radians(90), 0.0, 0.0))
+        caption(label, (x - width * 0.28, y - 0.1, z + height * 0.28), min(0.07, width * 0.12), (math.radians(78), 0.0, 0.0), glow)
     return bezel
 
 
-def statement(name, location, rotation):
-    board = mesh("box", f"{name} board", location, (0.92, 0.04, 1.15), BEZEL, rotation, bevel=0.004)
-    apply_scale(board)
-    glass = mesh(
+def statement(name, location, _rotation):
+    """A glowing page facing the camera, with the label and redaction bars in front of the glass."""
+    x, y, z = location
+    board = mesh("box", f"{name} board", (x, y, z), (0.92, 0.04, 1.15), BEZEL, bevel=0.004)
+    mesh(
         "box",
         f"{name} glass",
-        (0, 0, 0),
+        (x, y - 0.045, z),
         (0.82, 0.012, 1.02),
-        material(f"{name} glass mat", (0.05, 0.02, 0.008), 0.35, emission=2.4, glow=ORANGE),
+        material(f"{name} glass mat", (0.16, 0.06, 0.015), 0.35, emission=9.0, glow=ORANGE),
         bevel=0.0,
     )
-    parent_local(glass, board, (0.0, -0.028, 0.0))
     for index in range(5):
-        rule = mesh("box", f"{name} line {index}", (0, 0, 0), (0.62, 0.008, 0.018), ORANGE_GLOW, bevel=0.0)
-        parent_local(rule, board, (0.0, -0.04, 0.34 - index * 0.16))
+        mesh(
+            "box",
+            f"{name} line {index}",
+            (x, y - 0.06, z + 0.28 - index * 0.14),
+            (0.62, 0.008, 0.016),
+            ORANGE_GLOW,
+            bevel=0.0,
+        )
     for index, width in enumerate((0.5, 0.42, 0.36)):
-        bar = mesh("box", f"{name} redaction {index}", (0, 0, 0), (width, 0.012, 0.055), INK, bevel=0.0)
-        parent_local(bar, board, (0.0, -0.048, 0.22 - index * 0.24))
-    text = caption("STATEMENT", (0, 0, 0), 0.07, surface=ORANGE_GLOW)
-    parent_local(text, board, (0.0, -0.05, 0.46), (math.radians(90), 0.0, 0.0))
+        mesh(
+            "box",
+            f"{name} redaction {index}",
+            (x, y - 0.07, z + 0.16 - index * 0.22),
+            (width, 0.01, 0.05),
+            INK,
+            bevel=0.0,
+        )
+    caption("STATEMENT", (x - 0.28, y - 0.14, z + 0.4), 0.06, (math.radians(78), 0.0, 0.0), ORANGE_GLOW)
     return board
 
 
@@ -638,7 +672,11 @@ def ease_all():
             except (AttributeError, IndexError, TypeError):
                 curves = []
         for curve in curves:
+            constant = curve.data_path in {"hide_render", "hide_viewport"}
             for point in curve.keyframe_points:
+                if constant:
+                    point.interpolation = "CONSTANT"
+                    continue
                 point.interpolation = "BEZIER"
                 point.handle_left_type = "AUTO_CLAMPED"
                 point.handle_right_type = "AUTO_CLAMPED"
@@ -689,7 +727,7 @@ mesh("plane", "Ground", (0, 0, 0), (80, 80, 1), FLOOR, bevel=0.0)
 look = (0.15, -0.15, 1.15)
 path = (4.0, 3.05, 1.85, 1.45, 0.55, -0.35)
 lens_mm = 40
-fstop = 8.0
+fstop = 11.0
 
 if kit == "porch":
     mesh("box", "House", (0, 1.2, 1.55), (6.2, 3.6, 3.1), WALL, bevel=0.01)
@@ -701,9 +739,9 @@ if kit == "porch":
         mesh("box", f"Pane {side}", (side, -0.94, 1.95), (0.18, 0.02, 0.16), glow, bevel=0.0)
         mesh("box", f"Pane low {side}", (side + 0.28, -0.94, 1.62), (0.16, 0.02, 0.14), glow, bevel=0.0)
     camera_prop((1.85, -1.15, 2.25))
-    panel("Porch cam", (0.95, -1.45, 1.2), (0, 0, 0), 0.72, 0.46, ORANGE, ORANGE_GLOW, (0.3, 0.55, 0.4, 0.8, 0.45, 0.7), "PORCH CAM")
-    mesh("cyl", "Monitor stand", (0.95, -1.45, 0.62), (0.04, 0.04, 0.9), METAL, bevel=0.0)
-    glow_light("Porch screen", (0.95, -1.9, 1.15), ORANGE, 70, 0.6)
+    panel("Porch cam", (1.2, -2.15, 1.15), (0, 0, 0), 0.72, 0.46, ORANGE, ORANGE_GLOW, (0.3, 0.55, 0.4, 0.8, 0.45, 0.7), "PORCH CAM")
+    mesh("cyl", "Monitor stand", (1.2, -2.05, 0.58), (0.04, 0.04, 0.85), METAL, bevel=0.0)
+    glow_light("Porch screen", (1.2, -2.45, 1.15), ORANGE, 36, 0.45)
     figure("Resident", (-0.85, -1.75, 0.16), NAVY, SKIN_LIGHT, TIE_RED, "neutral")
     for index, place in enumerate(((-6.5, 3.4, 1.4), (6.2, 3.6, 1.6))):
         mesh("box", f"Block {index}", place, (3.4, 0.5, 2.6), WALL, bevel=0.0)
@@ -714,8 +752,8 @@ if kit == "porch":
 elif kit == "document":
     enclose()
     mesh("box", "Desk", (0, 0.05, 0.72), (2.3, 1.05, 0.07), WOOD, bevel=0.005)
-    statement("Statement", (0.2, 0.02, 1.08), (math.radians(-16), 0, 0))
-    glow_light("Statement light", (0.2, -0.55, 1.05), ORANGE, 80, 0.7)
+    statement("Statement", (0.15, 0.05, 1.2), (0, 0, 0))
+    glow_light("Statement light", (0.15, -0.85, 1.15), ORANGE, 40, 0.55)
     bpy.ops.mesh.primitive_torus_add(major_radius=0.14, minor_radius=0.016, location=(0.72, -0.18, 0.86))
     ring = bpy.context.object
     ring.name = "Magnifier"
@@ -728,9 +766,9 @@ elif kit == "document":
     mesh("cyl", "Handle", (0.92, 0.0, 0.7), (0.028, 0.028, 0.28), METAL, (math.radians(70), 0, math.radians(18)), 0.0)
     chair("Reader", -0.78, -0.95, 0.48)
     figure("Reader", (-0.78, -0.95, 0.48), CHARCOAL, SKIN_MID, TIE_BLUE, "stern", seated=True)
-    look = (0.0, -0.15, 1.1)
-    path = (3.5, 2.3, 1.7, 1.35, 0.22, -0.08)
-    lens_mm = 48
+    look = (0.0, -0.25, 1.15)
+    path = (5.4, 4.0, 1.6, 1.4, 0.18, -0.08)
+    lens_mm = 35
 elif kit == "merge":
     enclose()
     mesh("box", "Table", (0, 0.05, 0.72), (2.8, 1.3, 0.07), WOOD, bevel=0.006)
@@ -758,9 +796,9 @@ elif kit == "desk":
     folder((-1.05, -0.2, 0.82))
     chair("Clerk", -0.15, -1.05, 0.48)
     figure("Clerk", (-0.15, -1.05, 0.48), NAVY, SKIN_MID, TIE_BLUE, "neutral", seated=True)
-    look = (0.0, -0.15, 1.12)
-    path = (3.7, 2.45, 1.75, 1.4, 0.58, 0.1)
-    lens_mm = 35
+    look = (0.15, 0.15, 1.15)
+    path = (5.8, 4.3, 1.65, 1.42, 0.28, -0.04)
+    lens_mm = 32
 elif kit == "scale":
     enclose()
     mesh("box", "Plinth", (0.15, 0.05, 0.16), (1.5, 0.62, 0.28), TRIM, bevel=0.008)
@@ -800,7 +838,11 @@ else:
     folder((-0.95, -0.15, 0.82))
     figure("Host", (-1.35, -1.25, 0.0), BLACK, SKIN_MID, TIE_GOLD, "neutral")
 
-light("AREA", "Face fill", (look[0], look[1] - 2.5, 1.95), 15, (0.58, 0.66, 0.8), 2.8, (math.radians(-82), 0, 0), shadow=False)
+light("AREA", "Face fill", (look[0], look[1] - 2.5, 1.95), 4, (0.5, 0.56, 0.7), 2.2, (math.radians(-82), 0, 0), shadow=False)
+key = light("SUN", "Key", (0.0, 0.0, 6.0), 3.4, (1.0, 0.93, 0.84))
+key.rotation_euler = (math.radians(42), math.radians(16), math.radians(-36))
+if hasattr(key.data, "angle"):
+    key.data.angle = math.radians(0.9)
 
 bpy.ops.object.camera_add(location=(0.0, -4.0, 1.6))
 camera = bpy.context.object
@@ -817,23 +859,23 @@ if hasattr(camera.data.dof, "aperture_blades"):
     camera.data.dof.aperture_blades = 6
 track(camera, look)
 ease_all()
-title = caption(heading, (0, 0, 0), 0.2)
+title = caption(heading, (0, 0, 0), 0.072 if len(heading) > 16 else 0.09)
 title.data.materials.clear()
 title.data.materials.append(WHITE)
 title.parent = camera
 title.matrix_parent_inverse = Matrix.Identity(4)
-title.location = (0.0, 0.48, -2.35)
+title.location = (0.0, 0.22, -1.05)
 title.rotation_euler = (0.0, 0.0, 0.0)
-rule = mesh("box", "Title rule", (0, 0, 0), (0.72, 0.01, 0.004), BONE, bevel=0.0)
+rule = mesh("box", "Title rule", (0, 0, 0), (0.42, 0.006, 0.002), BONE, bevel=0.0)
 rule.parent = camera
 rule.matrix_parent_inverse = Matrix.Identity(4)
-rule.location = (0.0, 0.34, -2.35)
-note = caption("ILLUSTRATIVE", (0, 0, 0), 0.045)
+rule.location = (0.0, 0.15, -1.05)
+note = caption("ILLUSTRATIVE", (0, 0, 0), 0.026)
 note.data.materials.clear()
 note.data.materials.append(WHITE)
 note.parent = camera
 note.matrix_parent_inverse = Matrix.Identity(4)
-note.location = (-0.72, -0.62, -2.35)
+note.location = (-0.38, -0.28, -1.05)
 bpy.context.view_layer.update()
 
 scene.render.filepath = out
