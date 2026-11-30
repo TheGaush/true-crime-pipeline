@@ -128,6 +128,10 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "hide_render" in source
     assert "--line" in source
     assert "def build_shot" in source
+    assert "FOOTAGE" in source
+    assert "LOCATION" in source
+    assert "SEQUENCE" in source
+    assert "CROSS REFERENCE" in source
     assert "exposure = -0.15" in source
     assert "Base Contrast" in source
     assert "os.path.isfile" in source
@@ -164,9 +168,11 @@ def test_preview_keeps_moving_for_the_whole_line():
     import integration_bridge.live_episode as live
 
     frames = live.preview_frames(18)
-    assert frames >= 200
-    assert frames < 400
-    assert live.PREVIEW_FPS == 12
+    assert frames >= 400
+    assert frames < 540
+    assert live.PREVIEW_FPS == 24
+    assert live.PLAYBACK_FPS == 60
+    assert live.FINAL_FPS == 60
     assert live.PREVIEW_SAMPLES <= 4
     assert not hasattr(live, "_hold_last_frame")
 

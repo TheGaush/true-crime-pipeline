@@ -148,7 +148,7 @@ def material(name, color, rough=0.62, metal=0.0, emission=0.0, bump=0.0, scale=6
 INK = material("Ink", (0.02, 0.02, 0.022), 0.45)
 WHITE = material("Title", (0.95, 0.95, 0.93), 0.4, emission=2.2)
 BONE = material("Title rule", (0.82, 0.72, 0.48), 0.4, emission=1.4, glow=(0.95, 0.78, 0.42))
-WOOD = material("Wood", (0.48, 0.28, 0.13), 0.48, emission=0.35, bump=0.035, scale=9)
+WOOD = material("Wood", (0.58, 0.3, 0.1), 0.42, emission=0.32, bump=0.035, scale=9)
 WALL = material("Wall", (0.028, 0.03, 0.036), 0.9)
 FLOOR = material("Floor", (0.015, 0.015, 0.018), 0.92)
 BEZEL = material("Bezel", (0.14, 0.15, 0.17), 0.4, emission=0.2)
@@ -156,10 +156,10 @@ CHAIR = material("Chair", (0.1, 0.11, 0.13), 0.55, emission=0.15)
 DOOR = material("Door", (0.4, 0.22, 0.11), 0.5, emission=0.3)
 TRIM = material("Trim", (0.16, 0.16, 0.18), 0.5, emission=0.15)
 ROOF = material("Roof", (0.03, 0.03, 0.035), 0.9)
-METAL = material("Metal", (0.55, 0.58, 0.62), 0.32, metal=0.85, specular=0.5, emission=0.35)
-BRASS = material("Brass", (0.62, 0.44, 0.16), 0.3, metal=0.9, specular=0.45, emission=0.3)
+METAL = material("Metal", (0.28, 0.32, 0.38), 0.28, metal=0.9, specular=0.55, emission=0.22)
+BRASS = material("Brass", (0.78, 0.52, 0.14), 0.28, metal=0.9, specular=0.5, emission=0.45)
 GLASS = material("Glass", (0.45, 0.58, 0.64), 0.08, coat=0.2, specular=0.4, emission=0.2)
-MANILA = material("Manila", (0.78, 0.55, 0.26), 0.7, emission=0.45)
+MANILA = material("Manila", (0.9, 0.62, 0.22), 0.62, emission=0.55)
 MAP = material("Map slab", (0.08, 0.09, 0.11), 0.55, emission=0.12)
 ORANGE = (1.0, 0.38, 0.07)
 CYAN = (0.15, 0.82, 1.0)
@@ -169,7 +169,7 @@ ORANGE_GLOW = material("Orange glow", ORANGE, 0.35, emission=22.0)
 CYAN_GLOW = material("Cyan glow", CYAN, 0.35, emission=20.0)
 RED_GLOW = material("Red glow", RED, 0.35, emission=20.0)
 GOLD_GLOW = material("Gold glow", GOLD, 0.35, emission=18.0)
-NAVY = (0.16, 0.28, 0.58)
+NAVY = (0.07, 0.2, 0.62)
 CHARCOAL = (0.1, 0.1, 0.11)
 SLATE = (0.16, 0.18, 0.22)
 BLACK = (0.04, 0.04, 0.045)
@@ -652,7 +652,7 @@ def camera_prop(location):
     root = empty("Camera rig", location)
     parent_local(mesh("box", "Camera body", (0, 0, 0), (0.46, 0.28, 0.3), METAL, bevel=0.01), root, (0.0, 0.0, 0.0))
     parent_local(
-        mesh("cyl", "Lens", (0, 0, 0), (0.16, 0.16, 0.24), BRASS, (math.radians(90), 0, 0), bevel=0.0),
+        mesh("cyl", "Lens", (0, 0, 0), (0.16, 0.16, 0.24), CYAN_GLOW, (math.radians(90), 0, 0), bevel=0.0),
         root,
         (0.0, -0.2, 0.0),
     )
@@ -674,7 +674,7 @@ def folder(location):
         MANILA,
         bevel=0.003,
     )
-    caption("CASE FILE", (location[0], location[1] - 0.02, location[2] + 0.05), 0.055, surface=INK)
+    caption("CASE FILE", (location[0], location[1] - 0.02, location[2] + 0.06), 0.07, surface=INK)
 
 
 def ease_all():
@@ -794,99 +794,189 @@ def add_balance():
     rig.keyframe_insert("rotation_euler", frame=scene.frame_end)
 
 
+def has_word(*words):
+    have = set(line.lower().split())
+    return any(word in have for word in words)
+
+
+def footage_strip(origin):
+    """A short strip of frames, labeled with the word the line uses."""
+    root = empty("Footage strip", origin)
+    for index in range(4):
+        parent_local(
+            mesh("box", f"Frame {index}", (0, 0, 0), (0.16, 0.015, 0.22), ORANGE_GLOW, bevel=0.0),
+            root,
+            (index * 0.2 - 0.3, 0.0, 0.0),
+        )
+    parent_local(
+        caption("FOOTAGE", (0, 0, 0), 0.05, (math.radians(78), 0, 0), GOLD_GLOW),
+        root,
+        (0.0, -0.08, 0.22),
+    )
+    return root
+
+
+def event_row(origin):
+    """Three events appear in order. This is the sequence the line names."""
+    x, y, z = origin
+    for index in range(3):
+        when = int(scene.frame_end * (0.16 + index * 0.22))
+        card = mesh(
+            "box",
+            f"Event {index}",
+            (x + index * 0.38, y, z),
+            (0.3, 0.02, 0.22),
+            ORANGE_GLOW,
+            bevel=0.0,
+        )
+        label = caption("EVENT", (0, 0, 0), 0.045, (math.radians(78), 0, 0), INK)
+        parent_local(label, card, (0.0, -0.06, 0.0))
+        reveal(card, when)
+        reveal(label, when)
+    if says("sequence"):
+        pop_label("SEQUENCE", (x + 0.38, y - 0.04, z + 0.28), max(2, scene.frame_end // 8))
+
+
+def line_labels(show_scale):
+    """Words from this line, in an order a viewer can check against the voice."""
+    found = []
+    if has_word("time"):
+        found.append("TIME")
+    if has_word("location"):
+        found.append("LOCATION")
+    if says("authentic"):
+        found.append("AUTHENTIC")
+    if has_word("recording"):
+        found.append("RECORDING")
+    elif has_word("public") and has_word("record"):
+        found.append("PUBLIC RECORD")
+    elif has_word("record"):
+        found.append("RECORD")
+    if has_word("privacy") and not show_scale:
+        found.append("PRIVACY")
+    if says("fact"):
+        found.append("FACTS")
+    if says("remov"):
+        found.append("REMOVES")
+    if says("document") and has_word("justified"):
+        found.append("DOCUMENTED")
+        found.append("JUSTIFIED")
+    if has_word("narrative"):
+        found.append("NARRATIVE")
+    if says("synthesis"):
+        found.append("SYNTHESIS")
+    if has_word("evidence"):
+        found.append("EVIDENCE")
+    if has_word("tagged", "tags", "tag"):
+        found.append("TAGGED")
+    if has_word("transparency"):
+        found.append("TRANSPARENCY")
+    if has_word("review"):
+        found.append("REVIEW")
+    if has_word("process"):
+        found.append("PROCESS")
+    if says("infographic"):
+        found.append("INFOGRAPHIC")
+    if says("foundation"):
+        found.append("FOUNDATION")
+    for index, text in enumerate(found[:6]):
+        column = index % 3
+        row = index // 3
+        pop_label(
+            text,
+            (-0.75 + column * 0.75, -0.42 - row * 0.22, 1.42 - row * 0.18),
+            int(scene.frame_end * (0.18 + index * 0.1)),
+        )
+
+
 def build_shot():
-    """Place only the objects this line names, and move them for the whole shot."""
+    """Build this shot from the words in the line, then move those objects the whole time."""
     enclose()
-    mesh("box", "Desk", (0.05, 0.02, 0.72), (2.8, 1.25, 0.07), WOOD, bevel=0.005)
+    mesh("box", "Desk", (0.05, 0.02, 0.72), (3.1, 1.35, 0.08), WOOD, bevel=0.005)
     show_camera = says("camera", "footage", "recording", "porch")
     show_page = says("statement", "document", "redact", "page")
     show_file = says("case file") or (says("file") and says("case"))
     show_scale = says("ethic", "accuracy", "balance") or (says("privacy") and says("accuracy"))
     show_synthetic = says("synthetic")
-    combine = says("combin", "merg", "synthesis", "become")
+    combine = says("combin", "merg", "synthesis") or (says("become") and not says("organiz", "built", "building"))
     redact = says("redact", "remov")
-    sequence = says("sequence", "capture", "footage", "event")
+    show_events = says("sequence") or (says("event") and says("capture"))
     if not any((show_camera, show_page, show_file, show_scale, show_synthetic)):
         show_file = True
     page = None
     parts = []
     folder_at = None
+    strip = None
+    if says("porch") and not combine:
+        mesh("box", "Door", (0.15, 0.95, 1.2), (1.05, 0.08, 2.15), DOOR, bevel=0.008)
+        mesh("box", "Porch", (0.1, -0.15, 0.1), (3.2, 1.7, 0.14), WOOD, bevel=0.004)
     if show_scale and not combine:
         add_balance()
         if show_page:
-            page = statement("Statement", (-0.95, -0.15, 1.05), (0, 0, 0))
+            page = statement("Statement", (-1.2, -0.35, 0.95), (0, 0, 0))
             if redact:
                 slide_bars(page)
         if show_synthetic:
-            mesh("box", "Synthetic card", (0.95, -0.35, 1.15), (0.62, 0.02, 0.22), BEZEL, bevel=0.004)
-            pop_label("SYNTHETIC", (0.95, -0.42, 1.15), max(2, scene.frame_end // 5), ORANGE_GLOW)
-        if says("process"):
-            pop_label("PROCESS", (0.15, -0.7, 0.95), max(2, scene.frame_end // 2), CYAN_GLOW)
+            mesh("box", "Synthetic card", (1.05, -0.45, 1.2), (0.7, 0.02, 0.24), BEZEL, bevel=0.004)
+            pop_label("SYNTHETIC", (1.05, -0.55, 1.2), max(2, scene.frame_end // 5), ORANGE_GLOW)
     else:
-        cursor = -0.7
-        if says("porch") and not combine:
-            mesh("box", "Door", (0.0, 0.85, 1.15), (0.9, 0.06, 2.0), DOOR, bevel=0.006)
-            mesh("box", "Porch", (0.0, -0.2, 0.08), (2.8, 1.6, 0.12), WOOD, bevel=0.004)
+        cursor = -0.85
         if show_camera:
-            parts = camera_prop((cursor, -0.2, 1.15))
-            cursor += 0.75
+            parts = camera_prop((cursor, -0.15, 1.2))
+            cursor += 0.95
+        if says("footage") and parts:
+            strip = footage_strip((parts[0].location.x, 0.35, 1.62))
         if show_page:
-            page = statement("Statement", (cursor, -0.05, 1.15), (0, 0, 0))
+            page = statement("Statement", (cursor, -0.02, 1.18), (0, 0, 0))
             if redact:
                 slide_bars(page)
-            cursor += 0.8
+            cursor += 0.95
         if show_file:
-            folder_at = (min(cursor, 0.95), -0.2, 0.84)
+            folder_at = (min(cursor, 1.05), -0.18, 0.86)
             folder(folder_at)
-        if says("organiz", "built", "building"):
-            chip = mesh("box", "Evidence chip", (-0.85, -0.45, 1.05), (0.28, 0.02, 0.16), CYAN_GLOW, bevel=0.0)
-            drift(chip, (0.75, -0.15, 0.92))
-        if show_synthetic:
-            mesh("box", "Synthetic card", (0.15, -0.55, 1.25), (0.7, 0.02, 0.22), BEZEL, bevel=0.004)
-            pop_label("SYNTHETIC", (0.15, -0.62, 1.25), max(2, scene.frame_end // 6), ORANGE_GLOW)
-        if combine:
-            for obj in parts:
-                drift(obj, (obj.location.x + 0.25, obj.location.y + 0.04, obj.location.z))
-            if page is not None:
-                drift(page, (page.location.x + 0.4, page.location.y, page.location.z))
-        if sequence:
-            for index in range(3):
-                card = mesh(
+        if says("organiz", "built", "building") and folder_at is not None:
+            chips = []
+            if says("evidence"):
+                chips.append("EVIDENCE")
+            if says("statement"):
+                chips.append("STATEMENT")
+            if says("analys"):
+                chips.append("ANALYSIS")
+            for index, name in enumerate(chips):
+                chip = mesh(
                     "box",
-                    f"Event {index}",
-                    (-0.15 + index * 0.34, 0.42, 1.72),
-                    (0.26, 0.02, 0.18),
-                    ORANGE_GLOW,
+                    f"Chip {name}",
+                    (-0.9 + index * 0.28, -0.55, 1.15),
+                    (0.24, 0.02, 0.14),
+                    CYAN_GLOW,
                     bevel=0.0,
                 )
-                reveal(card, int(scene.frame_end * (0.2 + index * 0.22)))
-        words = []
-        if says("time"):
-            words.append("TIME")
-        if says("location"):
-            words.append("PLACE")
-        if says("authentic"):
-            words.append("AUTHENTIC")
-        if says("privacy") and not show_scale:
-            words.append("PRIVACY")
-        if says("record"):
-            words.append("RECORD")
-        if says("evidence"):
-            words.append("EVIDENCE")
-        if says("fact"):
-            words.append("FACTS")
-        if says("tag"):
-            words.append("TAGGED")
-        for index, word in enumerate(words[:4]):
-            pop_label(word, (-0.55 + index * 0.48, -0.55, 1.22), int(scene.frame_end * (0.25 + index * 0.18)))
-        if says("cross", "link") and page is not None and parts:
-            arc("Cross reference", tuple(parts[0].location), tuple(page.location), CYAN_GLOW, 0.35)
-        elif says("link") and page is not None and folder_at is not None:
-            arc("Link", tuple(page.location), (folder_at[0], folder_at[1], folder_at[2] + 0.25), CYAN_GLOW, 0.35)
-    figure("Guide", (-1.45, -0.55, 0.0), NAVY, SKIN_LIGHT, TIE_RED, "neutral")
-    glow_light("Subject light", (0.1, -0.9, 1.35), (1.0, 0.78, 0.55), 90, 1.1)
-    hero = 1.35 if show_scale and not combine else 1.15
-    return (0.15, -0.05, hero), (4.8, 4.0, 1.75, 1.52, 0.16, -0.04), 28
+                pop_label(name, (-0.9 + index * 0.28, -0.62, 1.15), max(2, scene.frame_end // 5))
+                drift(chip, (folder_at[0] - 0.15 + index * 0.12, folder_at[1], folder_at[2] + 0.12))
+        if show_synthetic:
+            mesh("box", "Synthetic card", (0.05, -0.62, 1.35), (0.78, 0.02, 0.22), BEZEL, bevel=0.004)
+            pop_label("SYNTHETIC", (0.05, -0.7, 1.35), max(2, scene.frame_end // 6), ORANGE_GLOW)
+        if combine:
+            for obj in parts:
+                drift(obj, (obj.location.x + 0.85, obj.location.y + 0.05, obj.location.z))
+            if page is not None:
+                drift(page, (page.location.x + 0.7, page.location.y, page.location.z))
+            if strip is not None:
+                drift(strip, (strip.location.x + 0.85, strip.location.y, strip.location.z))
+        if show_events:
+            event_row((-0.2, 0.55, 1.85))
+    line_labels(show_scale)
+    if says("cross") and page is not None and parts:
+        arc("Cross reference", tuple(parts[0].location), tuple(page.location), CYAN_GLOW, 0.4)
+        pop_label("CROSS REFERENCE", (0.1, -0.15, 1.55), max(2, scene.frame_end // 3), CYAN_GLOW)
+    elif says("link") and page is not None and folder_at is not None:
+        arc("Link", tuple(page.location), (folder_at[0], folder_at[1], folder_at[2] + 0.28), CYAN_GLOW, 0.4)
+    if has_word("investigators"):
+        pop_label("INVESTIGATOR", (-1.35, -0.85, 1.72), max(2, scene.frame_end // 4), CYAN_GLOW)
+    figure("Guide", (-1.55, -0.62, 0.0), NAVY, SKIN_LIGHT, TIE_RED, "neutral")
+    glow_light("Subject light", (0.15, -1.05, 1.45), (1.0, 0.62, 0.28), 110, 1.2)
+    hero = 1.38 if show_scale and not combine else 1.18
+    return (0.2, 0.0, hero), (5.6, 3.9, 1.86, 1.5, 0.28, 0.02), 32
 
 
 mesh("plane", "Ground", (0, 0, 0), (80, 80, 1), FLOOR, bevel=0.0)
@@ -897,12 +987,13 @@ lens_mm = 40
 fstop = 11.0
 
 look, path, lens_mm = build_shot()
-light("AREA", "Face fill", (look[0] - 0.4, look[1] - 2.2, 1.7), 70, (1.0, 0.94, 0.86), 3.4, (math.radians(78), 0, math.radians(8)), shadow=False)
-light("AREA", "Desk wash", (0.15, 0.2, 2.8), 45, (0.9, 0.94, 1.0), 3.2, (math.radians(-75), 0, 0), shadow=False)
-key = light("SUN", "Key", (0.0, 0.0, 6.0), 6.5, (1.0, 0.95, 0.88))
-key.rotation_euler = (math.radians(48), math.radians(12), math.radians(-28))
+light("AREA", "Face fill", (look[0] - 0.6, look[1] - 2.4, 1.65), 80, (1.0, 0.9, 0.78), 3.2, (math.radians(76), 0, math.radians(10)), shadow=False)
+light("AREA", "Desk wash", (0.2, 0.15, 2.7), 55, (1.0, 0.78, 0.5), 2.8, (math.radians(-70), 0, 0), shadow=False)
+light("AREA", "Cyan rim", (-2.4, 1.6, 2.3), 36, CYAN, 1.4, (math.radians(55), 0, math.radians(-35)), shadow=False)
+key = light("SUN", "Key", (0.0, 0.0, 6.0), 8.0, (1.0, 0.93, 0.82))
+key.rotation_euler = (math.radians(52), math.radians(8), math.radians(-24))
 if hasattr(key.data, "angle"):
-    key.data.angle = math.radians(12)
+    key.data.angle = math.radians(6)
 
 bpy.ops.object.camera_add(location=(0.0, -4.0, 1.6))
 camera = bpy.context.object
