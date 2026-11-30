@@ -125,6 +125,7 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "BLENDER_EEVEE" in source
     assert "1920" in source
     assert "ILLUSTRATIVE" in source
+    assert "hide_render" in source
 
 
 def test_choose_kit_follows_the_scene_heading():
@@ -143,7 +144,7 @@ def test_find_blender_uses_the_BLENDER_variable(tmp_path: Path, monkeypatch):
     assert find_blender() == str(binary)
 
 
-def test_live_episode_draws_a_moving_illustrated_scene(tmp_path: Path, monkeypatch):
+def test_live_episode_refuses_the_flat_fallback_when_blender_is_missing(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
     monkeypatch.setenv("GEMINI_API_KEY", "gemini")
     spoken = _wav()
@@ -161,18 +162,10 @@ def test_live_episode_draws_a_moving_illustrated_scene(tmp_path: Path, monkeypat
         raise AssertionError("picture prompt")
 
     monkeypatch.setattr("integration_bridge.live_episode.find_blender", lambda: None)
-    receipt = run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask)
-    frame = tmp_path / "frame.raw"
-    subprocess.run(
-        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp_path / "scene-2-picture.mp4"), "-vf", "select=eq(n\\,12)", "-vframes", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", str(frame)],
-        check=True,
-    )
-    pixels = frame.read_bytes()
-    assert max(pixels) - min(pixels) > 40
-    assert receipt["renderer"] == "infographic"
-    assert receipt["calls"]["infographic_scenes"] == 6
-    assert receipt["calls"]["user_images"] == 0
-    assert Path(receipt["master"]).is_file()
+    with pytest.raises(LiveError, match="Blender was not found"):
+        run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask)
+    assert not (tmp_path / "scene-1-picture.mp4").exists()
+    assert not (tmp_path / "master.mp4").exists()
 
 
 def test_enter_keeps_a_picture_already_saved(tmp_path: Path):
