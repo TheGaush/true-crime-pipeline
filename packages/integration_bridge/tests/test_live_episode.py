@@ -10,7 +10,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
-from integration_bridge.blender_scene import choose_kit, find_blender, render_with_blender
+from integration_bridge.blender_scene import choose_kit, find_blender, render_with_blender, spoken_line
 from integration_bridge.live_episode import (
     LiveError,
     _picture_file,
@@ -126,9 +126,27 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "1920" in source
     assert "ILLUSTRATIVE" in source
     assert "hide_render" in source
+    assert "--line" in source
+    assert "def build_shot" in source
     assert "os.path.isfile" in source
     assert "Arial.ttf" in source
     assert "fonts.load" in source
+
+
+def test_spoken_line_keeps_the_words_of_that_scene():
+    line = spoken_line(
+        {
+            "heading": "The Redacted Statement",
+            "narration": "A redacted statement removes sensitive information while preserving the core facts.",
+            "image_prompt": "a close page under a desk lamp",
+        }
+    )
+    assert "redacted" in line
+    assert "preserving" in line
+    assert "facts" in line
+    porch = spoken_line({"narration": "Investigators must verify the time, location, and authenticity of the recording."})
+    assert "authenticity" in porch
+    assert porch != line
 
 
 def test_choose_kit_follows_the_scene_heading():
@@ -144,8 +162,9 @@ def test_preview_keeps_moving_for_the_whole_line():
     import integration_bridge.live_episode as live
 
     frames = live.preview_frames(18)
-    assert frames >= 72
-    assert frames < 180
+    assert frames >= 200
+    assert frames < 400
+    assert live.PREVIEW_FPS == 12
     assert live.PREVIEW_SAMPLES <= 4
     assert not hasattr(live, "_hold_last_frame")
 
