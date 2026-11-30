@@ -75,17 +75,17 @@ if hasattr(eevee, "use_gtao"):
 if hasattr(eevee, "use_bloom"):
     eevee.use_bloom = True
     if hasattr(eevee, "bloom_threshold"):
-        eevee.bloom_threshold = 0.8
+        eevee.bloom_threshold = 8.0
     if hasattr(eevee, "bloom_intensity"):
-        eevee.bloom_intensity = 0.35
+        eevee.bloom_intensity = 0.08
     if hasattr(eevee, "bloom_radius"):
-        eevee.bloom_radius = 5.0
+        eevee.bloom_radius = 3.0
 try:
     scene.view_settings.view_transform = "AgX"
 except TypeError:
     scene.view_settings.view_transform = "Filmic"
-scene.view_settings.exposure = -1.05
-for look_name in ("AgX - High Contrast", "AgX - Medium High Contrast", "AgX - Medium Contrast"):
+scene.view_settings.exposure = -0.15
+for look_name in ("AgX - Base Contrast", "None", "AgX - Medium Contrast"):
     try:
         scene.view_settings.look = look_name
         break
@@ -96,8 +96,8 @@ world = bpy.data.worlds.new("Night")
 scene.world = world
 world.use_nodes = True
 background = world.node_tree.nodes["Background"]
-background.inputs["Color"].default_value = (0.008, 0.009, 0.012, 1.0)
-background.inputs["Strength"].default_value = 0.015
+background.inputs["Color"].default_value = (0.01, 0.012, 0.016, 1.0)
+background.inputs["Strength"].default_value = 0.008
 
 
 def set_input(node, names, value):
@@ -148,28 +148,28 @@ def material(name, color, rough=0.62, metal=0.0, emission=0.0, bump=0.0, scale=6
 INK = material("Ink", (0.02, 0.02, 0.022), 0.45)
 WHITE = material("Title", (0.95, 0.95, 0.93), 0.4, emission=2.2)
 BONE = material("Title rule", (0.82, 0.72, 0.48), 0.4, emission=1.4, glow=(0.95, 0.78, 0.42))
-WOOD = material("Wood", (0.22, 0.12, 0.05), 0.48, bump=0.035, scale=9)
-WALL = material("Wall", (0.018, 0.019, 0.022), 0.9)
-FLOOR = material("Floor", (0.012, 0.012, 0.014), 0.92)
-BEZEL = material("Bezel", (0.015, 0.015, 0.017), 0.4)
-CHAIR = material("Chair", (0.02, 0.021, 0.024), 0.55)
-DOOR = material("Door", (0.08, 0.045, 0.025), 0.5)
-TRIM = material("Trim", (0.04, 0.04, 0.045), 0.5)
-ROOF = material("Roof", (0.012, 0.012, 0.014), 0.9)
-METAL = material("Metal", (0.16, 0.16, 0.17), 0.32, metal=0.85, specular=0.5)
-BRASS = material("Brass", (0.42, 0.3, 0.1), 0.3, metal=0.9, specular=0.45)
-GLASS = material("Glass", (0.35, 0.42, 0.45), 0.08, coat=0.2, specular=0.4)
-MANILA = material("Manila", (0.28, 0.18, 0.08), 0.7)
-MAP = material("Map slab", (0.03, 0.034, 0.04), 0.55)
+WOOD = material("Wood", (0.48, 0.28, 0.13), 0.48, emission=0.35, bump=0.035, scale=9)
+WALL = material("Wall", (0.028, 0.03, 0.036), 0.9)
+FLOOR = material("Floor", (0.015, 0.015, 0.018), 0.92)
+BEZEL = material("Bezel", (0.14, 0.15, 0.17), 0.4, emission=0.2)
+CHAIR = material("Chair", (0.1, 0.11, 0.13), 0.55, emission=0.15)
+DOOR = material("Door", (0.4, 0.22, 0.11), 0.5, emission=0.3)
+TRIM = material("Trim", (0.16, 0.16, 0.18), 0.5, emission=0.15)
+ROOF = material("Roof", (0.03, 0.03, 0.035), 0.9)
+METAL = material("Metal", (0.55, 0.58, 0.62), 0.32, metal=0.85, specular=0.5, emission=0.35)
+BRASS = material("Brass", (0.62, 0.44, 0.16), 0.3, metal=0.9, specular=0.45, emission=0.3)
+GLASS = material("Glass", (0.45, 0.58, 0.64), 0.08, coat=0.2, specular=0.4, emission=0.2)
+MANILA = material("Manila", (0.78, 0.55, 0.26), 0.7, emission=0.45)
+MAP = material("Map slab", (0.08, 0.09, 0.11), 0.55, emission=0.12)
 ORANGE = (1.0, 0.38, 0.07)
 CYAN = (0.15, 0.82, 1.0)
 RED = (1.0, 0.12, 0.06)
 GOLD = (1.0, 0.72, 0.22)
-ORANGE_GLOW = material("Orange glow", ORANGE, 0.35, emission=18.0)
-CYAN_GLOW = material("Cyan glow", CYAN, 0.35, emission=16.0)
-RED_GLOW = material("Red glow", RED, 0.35, emission=16.0)
-GOLD_GLOW = material("Gold glow", GOLD, 0.35, emission=14.0)
-NAVY = (0.07, 0.1, 0.2)
+ORANGE_GLOW = material("Orange glow", ORANGE, 0.35, emission=22.0)
+CYAN_GLOW = material("Cyan glow", CYAN, 0.35, emission=20.0)
+RED_GLOW = material("Red glow", RED, 0.35, emission=20.0)
+GOLD_GLOW = material("Gold glow", GOLD, 0.35, emission=18.0)
+NAVY = (0.16, 0.28, 0.58)
 CHARCOAL = (0.1, 0.1, 0.11)
 SLATE = (0.16, 0.18, 0.22)
 BLACK = (0.04, 0.04, 0.045)
@@ -341,7 +341,7 @@ def _math(tree, operation, first, second=None):
 
 def suit_material(name, cloth, tie):
     """Paint a collar and a tie on the pill. No extra clothing meshes."""
-    made = material(name, cloth, rough=0.72, specular=0.18)
+    made = material(name, cloth, rough=0.72, specular=0.18, emission=0.45)
     tree = made.node_tree
     node = tree.nodes["Principled BSDF"]
     coord = tree.nodes.new("ShaderNodeTexCoord")
@@ -427,7 +427,7 @@ def face_image(kind):
 
 def face_material(name, skin, kind):
     """Project the decal on the front of the head. The rest of the sphere stays bare."""
-    made = material(name, skin, rough=0.5, specular=0.2)
+    made = material(name, skin, rough=0.5, specular=0.2, emission=0.55)
     tree = made.node_tree
     node = tree.nodes["Principled BSDF"]
     coord = tree.nodes.new("ShaderNodeTexCoord")
@@ -476,8 +476,8 @@ def figure(name, location, cloth, skin, tie, face, seated=False):
     low = radius
     high = radius + length
     suit = suit_material(f"{name} suit", cloth, tie)
-    sleeve = material(f"{name} sleeve", cloth, rough=0.72, specular=0.18)
-    skin_mat = material(f"{name} skin", skin, rough=0.5, specular=0.2)
+    sleeve = material(f"{name} sleeve", cloth, rough=0.72, specular=0.18, emission=0.4)
+    skin_mat = material(f"{name} skin", skin, rough=0.5, specular=0.2, emission=0.5)
     body = mesh("cyl", f"{name} body", (0, 0, 0), (radius * 2, radius * 2, length), suit, bevel=0.0)
     parent_local(body, root, (0.0, 0.0, (low + high) / 2))
     hip = mesh("sphere", f"{name} hip", (0, 0, 0), (radius * 2, radius * 2, radius * 2), sleeve, bevel=0.0)
@@ -582,7 +582,7 @@ def statement(name, location, _rotation):
             f"{name} glass",
             (0, 0, 0),
             (0.82, 0.012, 1.02),
-            material(f"{name} glass mat", (0.16, 0.06, 0.015), 0.35, emission=9.0, glow=ORANGE),
+            material(f"{name} glass mat", (0.55, 0.28, 0.1), 0.35, emission=6.0, glow=ORANGE),
             bevel=0.0,
         ),
         root,
@@ -762,7 +762,7 @@ def reveal(obj, when):
 
 
 def pop_label(text, location, when, surface=None):
-    obj = caption(text, location, 0.05, (math.radians(78), 0.0, 0.0), surface or GOLD_GLOW)
+    obj = caption(text, location, 0.07, (math.radians(78), 0.0, 0.0), surface or GOLD_GLOW)
     reveal(obj, when)
     return obj
 
@@ -884,7 +884,7 @@ def build_shot():
         elif says("link") and page is not None and folder_at is not None:
             arc("Link", tuple(page.location), (folder_at[0], folder_at[1], folder_at[2] + 0.25), CYAN_GLOW, 0.35)
     figure("Guide", (-1.45, -0.55, 0.0), NAVY, SKIN_LIGHT, TIE_RED, "neutral")
-    glow_light("Subject light", (0.1, -0.9, 1.2), ORANGE, 42, 0.7)
+    glow_light("Subject light", (0.1, -0.9, 1.35), (1.0, 0.78, 0.55), 90, 1.1)
     hero = 1.35 if show_scale and not combine else 1.15
     return (0.15, -0.05, hero), (4.8, 4.0, 1.75, 1.52, 0.16, -0.04), 28
 
@@ -897,11 +897,12 @@ lens_mm = 40
 fstop = 11.0
 
 look, path, lens_mm = build_shot()
-light("AREA", "Face fill", (look[0], look[1] - 2.5, 1.95), 4, (0.5, 0.56, 0.7), 2.2, (math.radians(-82), 0, 0), shadow=False)
-key = light("SUN", "Key", (0.0, 0.0, 6.0), 3.4, (1.0, 0.93, 0.84))
-key.rotation_euler = (math.radians(42), math.radians(16), math.radians(-36))
+light("AREA", "Face fill", (look[0] - 0.4, look[1] - 2.2, 1.7), 70, (1.0, 0.94, 0.86), 3.4, (math.radians(78), 0, math.radians(8)), shadow=False)
+light("AREA", "Desk wash", (0.15, 0.2, 2.8), 45, (0.9, 0.94, 1.0), 3.2, (math.radians(-75), 0, 0), shadow=False)
+key = light("SUN", "Key", (0.0, 0.0, 6.0), 6.5, (1.0, 0.95, 0.88))
+key.rotation_euler = (math.radians(48), math.radians(12), math.radians(-28))
 if hasattr(key.data, "angle"):
-    key.data.angle = math.radians(0.9)
+    key.data.angle = math.radians(12)
 
 bpy.ops.object.camera_add(location=(0.0, -4.0, 1.6))
 camera = bpy.context.object

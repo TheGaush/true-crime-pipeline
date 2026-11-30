@@ -128,6 +128,8 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "hide_render" in source
     assert "--line" in source
     assert "def build_shot" in source
+    assert "exposure = -0.15" in source
+    assert "Base Contrast" in source
     assert "os.path.isfile" in source
     assert "Arial.ttf" in source
     assert "fonts.load" in source
