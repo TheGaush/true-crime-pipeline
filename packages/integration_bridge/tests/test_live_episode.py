@@ -269,6 +269,32 @@ def test_beats_follow_the_verbs_and_do_not_invent_a_room():
     assert all(line.startswith("SHOT_OK") for line in log)
     with pytest.raises(RuntimeError, match="SHOT_FAILED"):
         resolve_performance("Nothing named happens in this sentence.", 4, plan)
+    card, card_log = resolve_performance(
+        "The pictures and the voice in this film are synthetic.",
+        4,
+        plan,
+    )
+    assert [beat["action"] for beat in card] == ["disclose"]
+    assert [beat["where"] for beat in card] == ["card"]
+    assert all(line.startswith("SHOT_OK") and "action=disclose" in line for line in card_log)
+    mixed, mixed_log = resolve_performance(
+        "The pictures and the voice in this film are synthetic. "
+        "A porch camera captures a sequence of events.",
+        8,
+        plan,
+    )
+    assert [beat["action"] for beat in mixed] == ["disclose", "capture"]
+    assert [beat["where"] for beat in mixed] == ["card", "porch"]
+    assert any("action=disclose" in line for line in mixed_log)
+    assert all(line.startswith("SHOT_OK") for line in mixed_log)
+    acted, acted_log = resolve_performance(
+        "The pictures and the voice in this film are synthetic, and the porch camera captures the door.",
+        6,
+        plan,
+    )
+    assert acted[0]["action"] == "capture"
+    assert acted[0]["where"] == "porch"
+    assert all("action=disclose" not in line for line in acted_log)
 
 
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
