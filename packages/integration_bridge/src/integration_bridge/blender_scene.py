@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "11"
+CINEMATIC_VERSION = "12"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {
@@ -268,6 +268,14 @@ def _verbs(text: str) -> list[str]:
     return found
 
 
+def _is_disclosure(text: str) -> bool:
+    """The required synthetic-picture sentence. It names no place and no verb."""
+    low = " ".join(text.lower().replace(".", " ").split())
+    if "pictures and the voice" not in low or "synthetic" not in low:
+        return False
+    return _first_where(text) == "" and not _verbs(text)
+
+
 def _who(text: str) -> str:
     low = text.lower()
     if "investigator" in low:
@@ -336,7 +344,9 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
     """Turn narration into shots. A failed shot is logged and retried from its own words.
 
     An empty line keeps the single planned shot, so a still with no narration still renders.
-    A line that names no place and no action is a failure. It is not replaced with a generic room.
+    The synthetic-picture disclosure has no place and no verb. It becomes a title card and
+    does not abort the film. Any other line that names no place and no action is a failure.
+    It is not replaced with a generic room.
     """
     text = " ".join(str(narration or "").split())
     if not text:
@@ -360,6 +370,17 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
         elif last_who and beat["text"].lower().startswith("this "):
             beat = dict(beat)
             beat["who"] = last_who
+        if _is_disclosure(beat["text"]):
+            card = dict(beat)
+            card["where"] = "card"
+            card["action"] = "disclose"
+            card["who"] = ""
+            logs.append(
+                f"SHOT_OK start={card['start']:.3f} end={card['end']:.3f} "
+                f"where=card action=disclose who=- objects=- text={card['text']}"
+            )
+            resolved.append(card)
+            continue
         if beat["where"] and beat["action"]:
             logs.append(
                 f"SHOT_OK start={beat['start']:.3f} end={beat['end']:.3f} "

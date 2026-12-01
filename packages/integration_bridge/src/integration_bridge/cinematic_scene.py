@@ -1034,10 +1034,61 @@ def swing_door(frame_start, frame_end):
     return True
 
 
+def disclosure_card(sentence):
+    """A 16:9 title for the required synthetic-picture sentence. Not a room and not a character."""
+    print(f"PERFORM where=card action=disclose text={sentence}", flush=True)
+    world = bpy.data.worlds.new("Card")
+    scene.world = world
+    world.use_nodes = True
+    background = world.node_tree.nodes["Background"]
+    background.inputs["Color"].default_value = (0.015, 0.016, 0.02, 1.0)
+    background.inputs["Strength"].default_value = 1.0
+    words = " ".join(sentence.split()) or "The pictures and the voice in this film are synthetic."
+    lines = []
+    row = []
+    for token in words.split():
+        row.append(token)
+        if len(row) == 5:
+            lines.append(" ".join(row))
+            row = []
+    if row:
+        lines.append(" ".join(row))
+    title = caption("\n".join(lines), (0.0, 0.0, 0.0), 0.15, (math.radians(90), 0.0, 0.0), WHITE)
+    title.data.align_y = "CENTER"
+    bpy.ops.object.light_add(type="AREA", location=(0.0, -1.4, 0.2))
+    lamp = bpy.context.object
+    lamp.data.energy = 60
+    lamp.data.size = 3.0
+    lamp.data.color = (1.0, 0.96, 0.9)
+    bpy.ops.object.camera_add(location=(0.0, -3.6, 0.0))
+    camera = bpy.context.object
+    scene.camera = camera
+    camera.data.sensor_width = 36.0
+    camera.data.lens = 48
+    camera.data.clip_start = 0.01
+    look = empty("Look", (0.0, 0.0, 0.0))
+    constraint = camera.constraints.new(type="TRACK_TO")
+    constraint.target = look
+    constraint.track_axis = "TRACK_NEGATIVE_Z"
+    constraint.up_axis = "UP_Y"
+    return camera
+
+
 def perform(payload):
     """Play each beat's action. A missing clip or a missing place fails the shot. No generic room."""
     global members
     beats = payload["beats"]
+    if beats and all(beat.get("action") == "disclose" for beat in beats):
+        return disclosure_card(beats[0].get("text", ""))
+    disclosed = [beat for beat in beats if beat.get("action") == "disclose"]
+    beats = [beat for beat in beats if beat.get("action") != "disclose"]
+    for beat in disclosed:
+        print(
+            f"PERFORM where=card action=disclose note=skipped beside the next action text={beat.get('text', '')}",
+            flush=True,
+        )
+    if not beats:
+        return disclosure_card("The pictures and the voice in this film are synthetic.")
     porch_objs = []
     office_objs = []
     members = porch_objs
