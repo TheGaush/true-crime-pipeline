@@ -128,6 +128,8 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "hide_render" in source
     assert "--line" in source
     assert "def build_shot" in source
+    assert "def porch_area" in source
+    assert "PORCH" in source
     assert "FOOTAGE" in source
     assert "LOCATION" in source
     assert "SEQUENCE" in source
@@ -234,6 +236,58 @@ def test_live_episode_refuses_the_flat_fallback_when_blender_is_missing(tmp_path
         run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask)
     assert not (tmp_path / "scene-1-picture.mp4").exists()
     assert not (tmp_path / "master.mp4").exists()
+
+
+def test_a_saved_female_recording_is_not_reused(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini")
+    female = _wav()
+    for index in range(1, 7):
+        (tmp_path / f"scene-{index}.wav").write_bytes(female)
+    picture = tmp_path / "provided.png"
+    picture.write_bytes(_png())
+    voices: list[str] = []
+
+    def post(url, headers, body, timeout):
+        if "deepseek.com" in url:
+            return {"choices": [{"message": {"content": json.dumps({"scenes": _scenes()})}}]}
+        voices.append(body["generation_config"]["speech_config"][0]["voice"])
+        encoded = base64.b64encode(female).decode("ascii")
+        return {"steps": [{"type": "model_output", "content": [{"type": "audio", "mime_type": "audio/wav", "data": encoded}]}]}
+
+    def ask(_message: str) -> str:
+        return str(picture)
+
+    run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask, blender_bin="")
+    assert voices == ["Charon"] * 6
+    assert (tmp_path / "scene-1.wav").read_bytes() == female
+    assert (tmp_path / "scene-1-charon.wav").is_file()
+    source = Path(run_live.__code__.co_filename).read_text(encoding="utf8")
+    assert 'VOICE = "Charon"' in source
+    assert "9:16" not in source
+    assert "16:9" in source
+
+
+def test_a_saved_male_recording_is_reused(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini")
+    male = _wav()
+    for index in range(1, 7):
+        (tmp_path / f"scene-{index}-charon.wav").write_bytes(male)
+    picture = tmp_path / "provided.png"
+    picture.write_bytes(_png())
+    calls: list[str] = []
+
+    def post(url, headers, body, timeout):
+        calls.append(body.get("model") or url)
+        return {"choices": [{"message": {"content": json.dumps({"scenes": _scenes()})}}]}
+
+    def ask(_message: str) -> str:
+        return str(picture)
+
+    run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask, blender_bin="")
+    assert "gemini-3.8-flash-tts" not in calls
+    assert (tmp_path / "scene-1-charon.wav").read_bytes() == male
 
 
 def test_enter_keeps_a_picture_already_saved(tmp_path: Path):

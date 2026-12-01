@@ -153,7 +153,9 @@ WALL = material("Wall", (0.028, 0.03, 0.036), 0.9)
 FLOOR = material("Floor", (0.015, 0.015, 0.018), 0.92)
 BEZEL = material("Bezel", (0.14, 0.15, 0.17), 0.4, emission=0.2)
 CHAIR = material("Chair", (0.1, 0.11, 0.13), 0.55, emission=0.15)
-DOOR = material("Door", (0.4, 0.22, 0.11), 0.5, emission=0.3)
+DOOR = material("Door", (0.45, 0.16, 0.1), 0.45, emission=0.35)
+SIDING = material("Siding", (0.2, 0.32, 0.5), 0.65, emission=0.4)
+PORCH_TRIM = material("Porch trim", (0.82, 0.8, 0.72), 0.4, emission=0.45)
 TRIM = material("Trim", (0.16, 0.16, 0.18), 0.5, emission=0.15)
 ROOF = material("Roof", (0.03, 0.03, 0.035), 0.9)
 METAL = material("Metal", (0.28, 0.32, 0.38), 0.28, metal=0.9, specular=0.55, emission=0.22)
@@ -889,10 +891,26 @@ def line_labels(show_scale):
         )
 
 
+def porch_area():
+    """The house front the word porch names: wall, door, deck, posts, and a lamp."""
+    mesh("box", "House wall", (0.0, 1.7, 1.55), (4.6, 0.18, 3.2), SIDING, bevel=0.0)
+    mesh("box", "Door", (-0.15, 1.55, 1.05), (0.95, 0.08, 2.1), DOOR, bevel=0.006)
+    mesh("box", "Door frame", (-0.15, 1.52, 1.08), (1.18, 0.04, 2.3), PORCH_TRIM, bevel=0.0)
+    mesh("box", "Window", (1.15, 1.55, 1.55), (0.7, 0.06, 0.7), CYAN_GLOW, bevel=0.0)
+    mesh("box", "Porch deck", (0.05, 0.15, 0.14), (4.0, 2.5, 0.16), WOOD, bevel=0.004)
+    mesh("box", "Porch step", (0.05, -1.2, 0.07), (2.4, 0.5, 0.1), WOOD, bevel=0.004)
+    for side in (-1.7, 1.7):
+        mesh("cyl", f"Porch post {side}", (side, -0.2, 1.2), (0.1, 0.1, 2.2), PORCH_TRIM, bevel=0.0)
+    mesh("box", "Porch rail", (0.05, -0.2, 0.78), (3.3, 0.06, 0.08), PORCH_TRIM, bevel=0.0)
+    mesh("box", "Eave", (0.05, 0.4, 2.65), (4.4, 1.6, 0.1), SIDING, bevel=0.0)
+    glow_light("Porch lamp", (-0.15, 1.1, 2.3), (1.0, 0.72, 0.38), 90, 0.4)
+    pop_label("PORCH", (-0.7, 1.15, 1.45), max(2, scene.frame_end // 8), GOLD_GLOW)
+    return (1.2, 0.2, 1.65)
+
+
 def build_shot():
     """Build this shot from the words in the line, then move those objects the whole time."""
     enclose()
-    mesh("box", "Desk", (0.05, 0.02, 0.72), (3.1, 1.35, 0.08), WOOD, bevel=0.005)
     show_camera = says("camera", "footage", "recording", "porch")
     show_page = says("statement", "document", "redact", "page")
     show_file = says("case file") or (says("file") and says("case"))
@@ -901,15 +919,16 @@ def build_shot():
     combine = says("combin", "merg", "synthesis") or (says("become") and not says("organiz", "built", "building"))
     redact = says("redact", "remov")
     show_events = says("sequence") or (says("event") and says("capture"))
+    on_porch = says("porch")
+    if not (on_porch and not show_page):
+        mesh("box", "Desk", (0.05, 0.02, 0.72), (3.1, 1.35, 0.08), WOOD, bevel=0.005)
+    porch_mount = porch_area() if on_porch else None
     if not any((show_camera, show_page, show_file, show_scale, show_synthetic)):
         show_file = True
     page = None
     parts = []
     folder_at = None
     strip = None
-    if says("porch") and not combine:
-        mesh("box", "Door", (0.15, 0.95, 1.2), (1.05, 0.08, 2.15), DOOR, bevel=0.008)
-        mesh("box", "Porch", (0.1, -0.15, 0.1), (3.2, 1.7, 0.14), WOOD, bevel=0.004)
     if show_scale and not combine:
         add_balance()
         if show_page:
@@ -922,8 +941,9 @@ def build_shot():
     else:
         cursor = -0.85
         if show_camera:
-            parts = camera_prop((cursor, -0.15, 1.2))
-            cursor += 0.95
+            parts = camera_prop(porch_mount if porch_mount is not None else (cursor, -0.15, 1.2))
+            if porch_mount is None:
+                cursor += 0.95
         if says("footage") and parts:
             strip = footage_strip((parts[0].location.x, 0.35, 1.62))
         if show_page:
