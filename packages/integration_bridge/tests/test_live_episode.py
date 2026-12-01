@@ -10,7 +10,7 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
-from integration_bridge.blender_scene import choose_kit, find_blender, render_with_blender, spoken_line
+from integration_bridge.blender_scene import choose_kit, find_blender, plan_shot, render_with_blender, spoken_line
 from integration_bridge.live_episode import (
     LiveError,
     _picture_file,
@@ -129,12 +129,10 @@ def test_cinematic_scene_script_is_full_hd_eevee():
     assert "--line" in source
     assert "def build_shot" in source
     assert "def porch_area" in source
-    assert "PORCH" in source
-    assert "FOOTAGE" in source
-    assert "LOCATION" in source
-    assert "SEQUENCE" in source
-    assert "CROSS REFERENCE" in source
-    assert "exposure = -0.15" in source
+    assert "def person" in source
+    assert "ILLUSTRATIVE" in source
+    assert "pop_label" not in source
+    assert "view_settings.exposure" in source
     assert "Base Contrast" in source
     assert "os.path.isfile" in source
     assert "Arial.ttf" in source
@@ -175,8 +173,69 @@ def test_preview_keeps_moving_for_the_whole_line():
     assert live.PREVIEW_FPS == 24
     assert live.PLAYBACK_FPS == 60
     assert live.FINAL_FPS == 60
-    assert live.PREVIEW_SAMPLES <= 4
+    assert live.PREVIEW_SAMPLES >= 16
+    assert live.FINAL_SAMPLES >= live.PREVIEW_SAMPLES
+    source = Path(live.__file__).read_text(encoding="utf8")
+    assert "width = 1920" in source
+    assert "height = 1080" in source
     assert not hasattr(live, "_hold_last_frame")
+
+
+def test_plan_shot_builds_the_place_the_line_names():
+    porch = plan_shot(
+        "A porch camera watches the front door all night.",
+        "A medium shot of the porch at night.",
+        "porch",
+    )
+    assert porch["place"] == "porch"
+    assert porch["action"] == "reach"
+    assert porch["size"] == "medium"
+    assert porch["light"] == "night"
+    page = plan_shot(
+        "A redacted statement removes sensitive lines and keeps the facts.",
+        "A close shot of the page under a desk lamp.",
+        "document",
+    )
+    assert page["place"] == "records"
+    assert page["action"] == "redact"
+    assert page["size"] == "close"
+    assert page["light"] == "lamp"
+    filed = plan_shot(
+        "The porch camera footage is placed into the case file.",
+        "A medium shot of the office desk and the folder under a lamp.",
+        "merge",
+    )
+    assert filed["place"] == "office"
+    assert filed["action"] == "file"
+    still_porch = plan_shot(
+        "The porch camera footage is placed into the case file.",
+        "A medium shot of the porch at night.",
+        "merge",
+    )
+    assert still_porch["place"] == "porch"
+    assert still_porch["action"] == "file"
+    studio = plan_shot(
+        "The pictures and the voice in this film are synthetic.",
+        "A medium shot of a small studio table.",
+        "overview",
+    )
+    assert studio["place"] == "studio"
+    assert studio["action"] == "operate"
+    street = plan_shot(
+        "The house sits on a quiet residential street.",
+        "A wide shot of the street at night.",
+        "porch",
+    )
+    assert street["place"] == "street"
+    assert street["size"] == "wide"
+    weigh = plan_shot(
+        "Accuracy and privacy have to be weighed before publication.",
+        "A medium shot of the desk.",
+        "scale",
+    )
+    assert weigh["place"] == "office"
+    assert weigh["action"] == "weigh"
+    assert {porch["size"], page["size"], street["size"]} == {"medium", "close", "wide"}
 
 
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):

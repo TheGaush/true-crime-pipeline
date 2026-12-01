@@ -393,13 +393,14 @@ def _moving_picture(out_dir: Path, index: int, scene: dict, voice: Path, blender
     return _blender_picture(out_dir, index, scene, voice, binary)
 
 
-# The preview draws 24 frames a second so six scenes stay finishable.
+# The preview draws 24 frames a second at 1080p. Samples stay high enough to read.
 # An 18 second line is about 432 Blender frames, not 1,080 frames at 60 fps.
 # The file you open still plays at 60. A final render draws every frame at 60.
 PREVIEW_FPS = 24
-PREVIEW_SAMPLES = 4
+PREVIEW_SAMPLES = 16
 PLAYBACK_FPS = 60
 FINAL_FPS = 60
+FINAL_SAMPLES = 32
 
 
 def preview_frames(seconds: float) -> int:
@@ -414,12 +415,12 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     stamp = picture.with_suffix(".stamp")
     quality = os.environ.get("LIVE_QUALITY", "final").strip().lower()
     preview = quality == "preview"
-    width = 1280 if preview else 1920
-    height = 720 if preview else 1080
+    width = 1920
+    height = 1080
     render_seconds = seconds
     fps = PREVIEW_FPS if preview else FINAL_FPS
-    samples = PREVIEW_SAMPLES if preview else 24
-    mark = f"{CINEMATIC_VERSION}:{width}x{height}"
+    samples = PREVIEW_SAMPLES if preview else FINAL_SAMPLES
+    mark = f"{CINEMATIC_VERSION}:{width}x{height}:{'preview' if preview else 'final'}"
     fresh = stamp.is_file() and stamp.read_text(encoding="utf8").strip() == mark
     if fresh and _long_enough(picture) and _duration(picture) + 0.05 >= seconds:
         print(f"Scene {index} of {SCENE_COUNT}: using the cinematic scene already rendered.", flush=True)
@@ -427,9 +428,11 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
     frames = preview_frames(render_seconds) if preview else max(fps * 2, int(round(render_seconds * fps)))
     if preview:
         print(
-            f"Scene {index} of {SCENE_COUNT}: Blender draws {frames} frames at {PREVIEW_FPS} fps from this line. "
+            f"Scene {index} of {SCENE_COUNT}: Blender draws {frames} frames at {PREVIEW_FPS} fps, "
+            f"1920x1080, {PREVIEW_SAMPLES} samples, from this line. "
             f"The preview file plays at {PLAYBACK_FPS} fps. "
-            f"A final render, without LIVE_QUALITY=preview, draws every frame at {FINAL_FPS} fps.",
+            f"A final render, without LIVE_QUALITY=preview, draws every frame at {FINAL_FPS} fps "
+            f"with {FINAL_SAMPLES} samples.",
             flush=True,
         )
     else:
@@ -449,6 +452,8 @@ def _blender_picture(out_dir: Path, index: int, scene: dict, voice: Path, binary
             width=width,
             height=height,
             heading=str(scene.get("heading", "Scene")),
+            narration=str(scene.get("narration", "")),
+            prompt=str(scene.get("image_prompt", "")),
             line=spoken_line(scene),
         )
     except RuntimeError as exc:
@@ -738,8 +743,8 @@ def _note_missing_drawtext() -> None:
         return
     _drawtext_note_sent = True
     print(
-        "This ffmpeg was built without the drawtext filter, so ffmpeg does not add a second heading. "
-        "The heading is already in the Blender picture.",
+        "This ffmpeg was built without the drawtext filter, so ffmpeg does not add a corner title. "
+        "The Blender picture is the shot itself.",
         flush=True,
     )
 
