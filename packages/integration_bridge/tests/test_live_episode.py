@@ -316,6 +316,29 @@ def test_beats_follow_the_verbs_and_do_not_invent_a_room():
     assert not any("SHOT_FAILED" in line or "SHOT_REJECT" in line for line in scene_log)
 
 
+def test_clip_names_match_blender_4_and_blender_5():
+    source = (
+        Path(__file__).parents[1] / "src" / "integration_bridge" / "cinematic_scene.py"
+    ).read_text(encoding="utf8")
+    end = source.index("try:\n    import bmesh")
+    namespace = {}
+    exec(source[:end], namespace)
+    stem = namespace["clip_stem"]
+    assert stem("Idle") == "Idle"
+    assert stem("Idle.001") == "Idle"
+    assert stem("Idle_CharacterArmature") == "Idle"
+    assert stem("Walk") == "Walk"
+    assert stem("Walk_CharacterArmature") == "Walk"
+    assert stem("Walk_CharacterArmature.001") == "Walk"
+    assert stem("Walk_Carry") == "Walk_Carry"
+    assert stem("Walk_Carry.001") == "Walk_Carry"
+    assert stem("Walk_Carry_CharacterArmature") == "Walk_Carry"
+    assert stem("SitDown") == "SitDown"
+    assert stem("SitDown_CharacterArmature") == "SitDown"
+    assert stem("Death_CharacterArmature") is None
+    assert stem("Death") is None
+
+
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
     binary = tmp_path / "blender"
     binary.write_text(
