@@ -295,6 +295,25 @@ def test_beats_follow_the_verbs_and_do_not_invent_a_room():
     assert acted[0]["action"] == "capture"
     assert acted[0]["where"] == "porch"
     assert all("action=disclose" not in line for line in acted_log)
+    drawn, drawn_log = resolve_performance(
+        "Every image is drawn, so nothing here is a photograph of anyone.",
+        4,
+        plan,
+    )
+    assert [beat["action"] for beat in drawn] == ["disclose"]
+    assert [beat["where"] for beat in drawn] == ["card"]
+    assert all(line.startswith("SHOT_OK") for line in drawn_log)
+    scene, scene_log = resolve_performance(
+        "The pictures and the voice in this film are synthetic. "
+        "This illustrated explainer follows how a porch camera and a redacted statement become a case file. "
+        "Every image is drawn, so nothing here is a photograph of anyone.",
+        16,
+        plan,
+    )
+    assert [beat["action"] for beat in scene] == ["disclose", "redact", "file", "disclose"]
+    assert [beat["where"] for beat in scene] == ["card", "porch", "porch", "card"]
+    assert all(line.startswith("SHOT_OK") for line in scene_log)
+    assert not any("SHOT_FAILED" in line or "SHOT_REJECT" in line for line in scene_log)
 
 
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
