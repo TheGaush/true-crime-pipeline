@@ -14,6 +14,22 @@ import math
 import os
 import sys
 
+_CLIP_STEMS = ("Walk_Carry", "Run_Carry", "SitDown", "StandUp", "PickUp", "Walk", "Idle", "Run")
+
+
+def clip_stem(action_name):
+    """The clip inside a Blender action name.
+
+    Blender 4 names an import Idle_CharacterArmature. Blender 5 names it Idle, and the
+    second character Idle.001. Walk_Carry must not be read as Walk.
+    """
+    base = str(action_name).split(".", 1)[0]
+    for stem in _CLIP_STEMS:
+        if base == stem or str(action_name).startswith(stem + "_"):
+            return stem
+    return None
+
+
 try:
     import bmesh
     import bpy
@@ -117,9 +133,16 @@ def set_input(node, names, value):
             return
 
 
+def ensure_nodes(datablock):
+    """Turn on a node tree. Blender 5 already has one, and reading use_nodes warns."""
+    if getattr(datablock, "node_tree", None) is not None:
+        return
+    datablock.use_nodes = True
+
+
 def material(name, color, rough=0.55, metal=0.0, emission=0.0, bump=0.0, scale=8.0, specular=0.35, glow=None):
     made = bpy.data.materials.new(name)
-    made.use_nodes = True
+    ensure_nodes(made)
     tree = made.node_tree
     node = tree.nodes["Principled BSDF"]
     set_input(node, ("Base Color",), (*color, 1))
@@ -227,8 +250,11 @@ def mesh(kind, name, location, size, surface, rotation=(0.0, 0.0, 0.0), bevel=0.
     data.materials.append(surface)
     adopt(obj)
     try:
-        with bpy.context.temp_override(active_object=obj, object=obj, selected_objects=[obj]):
-            bpy.ops.object.shade_auto_smooth(angle=math.radians(50))
+        for selected in list(getattr(bpy.context, "selected_objects", []) or []):
+            selected.select_set(False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.shade_auto_smooth(angle=math.radians(50))
     except (AttributeError, TypeError, RuntimeError):
         pass
     return obj
@@ -735,7 +761,7 @@ def cinema_camera(location):
 def studio_set(doing):
     world = bpy.data.worlds.new("Stage")
     scene.world = world
-    world.use_nodes = True
+    ensure_nodes(world)
     background = world.node_tree.nodes["Background"]
     background.inputs["Color"].default_value = (0.012, 0.013, 0.016, 1.0)
     background.inputs["Strength"].default_value = 0.02
@@ -762,7 +788,7 @@ def exterior_lights():
     strength = 0.16 if mood != "storm" else 0.08
     world = bpy.data.worlds.new("Night")
     scene.world = world
-    world.use_nodes = True
+    ensure_nodes(world)
     background = world.node_tree.nodes["Background"]
     if os.path.isfile(HDRI):
         environment = world.node_tree.nodes.new("ShaderNodeTexEnvironment")
@@ -800,7 +826,7 @@ def office_lamps():
 def office_lights():
     world = bpy.data.worlds.new("Room")
     scene.world = world
-    world.use_nodes = True
+    ensure_nodes(world)
     background = world.node_tree.nodes["Background"]
     background.inputs["Color"].default_value = (0.01, 0.011, 0.014, 1.0)
     background.inputs["Strength"].default_value = 0.015
@@ -951,18 +977,25 @@ def import_actor(filename, name, yaw):
     for action in bpy.data.actions:
         if action in before_actions:
             continue
-        for stem in ("SitDown", "StandUp", "Walk_Carry", "Run_Carry", "PickUp", "Walk", "Idle", "Run"):
-            if action.name.startswith(stem + "_"):
-                library.setdefault(stem, action)
-                break
+        stem = clip_stem(action.name)
+        if stem:
+            library.setdefault(stem, action)
     if arm is None or "Walk" not in library:
-        print(f"SHOT_REJECT actor={filename} reason=rig has no walk clip", flush=True)
+        print(f"SHOT_REJECT actor={filename} reason=rig has no walk clip known={','.join(sorted(library)) or '-'}", flush=True)
         return None
     if arm.animation_data is None:
         arm.animation_data_create()
     arm.animation_data.action = None
+    if hasattr(arm.animation_data, "action_slot"):
+        try:
+            arm.animation_data.action_slot = None
+        except (TypeError, RuntimeError):
+            pass
+    for track in list(arm.animation_data.nla_tracks):
+        track.mute = True
     root["arm"] = arm.name
     ACTOR_CLIPS[arm.name] = library
+    print(f"CLIPS actor={filename} names={','.join(sorted(library))}", flush=True)
     return root
 
 
@@ -986,7 +1019,10 @@ def clip_library(root):
 def play_clip(arm, library, stem, frame_start, frame_end, hold=False):
     action = library.get(stem)
     if action is None:
-        print(f"SHOT_REJECT clip={stem} reason=not in this rig", flush=True)
+        print(
+            f"SHOT_REJECT clip={stem} reason=not in this rig known={','.join(sorted(library)) or '-'}",
+            flush=True,
+        )
         return False
     if arm.animation_data is None:
         arm.animation_data_create()
@@ -994,8 +1030,15 @@ def play_clip(arm, library, stem, frame_start, frame_end, hold=False):
     if track is None:
         track = arm.animation_data.nla_tracks.new()
         track.name = "Performance"
+    track.mute = False
     start = max(1, int(frame_start))
     strip = track.strips.new(stem, start, action)
+    slots = list(getattr(action, "slots", []) or [])
+    if slots and hasattr(strip, "action_slot"):
+        try:
+            strip.action_slot = slots[0]
+        except (TypeError, RuntimeError, AttributeError):
+            pass
     length = max(1.0, float(action.frame_range[1] - action.frame_range[0]))
     if hold:
         strip.extrapolation = "HOLD"
@@ -1039,7 +1082,7 @@ def disclosure_card(sentence):
     print(f"PERFORM where=card action=disclose text={sentence}", flush=True)
     world = bpy.data.worlds.new("Card")
     scene.world = world
-    world.use_nodes = True
+    ensure_nodes(world)
     background = world.node_tree.nodes["Background"]
     background.inputs["Color"].default_value = (0.015, 0.016, 0.02, 1.0)
     background.inputs["Strength"].default_value = 1.0
