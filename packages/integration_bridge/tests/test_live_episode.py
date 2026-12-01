@@ -10,7 +10,14 @@ import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
-from integration_bridge.blender_scene import choose_kit, find_blender, plan_shot, render_with_blender, spoken_line
+from integration_bridge.blender_scene import (
+    choose_kit,
+    find_blender,
+    plan_shot,
+    render_with_blender,
+    resolve_performance,
+    spoken_line,
+)
 from integration_bridge.live_episode import (
     LiveError,
     _picture_file,
@@ -236,6 +243,32 @@ def test_plan_shot_builds_the_place_the_line_names():
     assert weigh["place"] == "office"
     assert weigh["action"] == "weigh"
     assert {porch["size"], page["size"], street["size"]} == {"medium", "close", "wide"}
+
+
+def test_beats_follow_the_verbs_and_do_not_invent_a_room():
+    plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
+    walked, walked_log = resolve_performance(
+        "Someone walks to the house, opens the door, and enters.",
+        12,
+        plan,
+    )
+    assert [beat["action"] for beat in walked] == ["walk", "open", "enter"]
+    assert {beat["where"] for beat in walked} == {"porch"}
+    assert all(line.startswith("SHOT_OK") for line in walked_log)
+    stretch = (
+        "A porch camera captures a sequence of events, but the raw footage is only the beginning. "
+        "Investigators must verify the time, location, and authenticity of the recording. "
+        "This step establishes the foundation for the case file. "
+        "A redacted statement removes sensitive information while preserving the core facts."
+    )
+    beats, log = resolve_performance(stretch, 24, plan)
+    assert [beat["action"] for beat in beats] == ["capture", "verify", "file", "redact", "keep"]
+    assert [beat["where"] for beat in beats] == ["porch", "office", "office", "records", "records"]
+    assert beats[2]["who"] == "investigator"
+    assert beats[-1]["end"] == 24
+    assert all(line.startswith("SHOT_OK") for line in log)
+    with pytest.raises(RuntimeError, match="SHOT_FAILED"):
+        resolve_performance("Nothing named happens in this sentence.", 4, plan)
 
 
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
