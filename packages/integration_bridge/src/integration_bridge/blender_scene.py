@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "12"
+CINEMATIC_VERSION = "13"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {
@@ -269,11 +269,31 @@ def _verbs(text: str) -> list[str]:
 
 
 def _is_disclosure(text: str) -> bool:
-    """The required synthetic-picture sentence. It names no place and no verb."""
+    """A picture disclaimer with no place and no verb. It must not abort the film.
+
+    The required sentence says the pictures and the voice are synthetic. A later line that
+    only says the images are drawn, or that nothing is a photograph of a person, is the
+    same kind of disclaimer. A line that names a place or a verb is not a disclaimer.
+    """
     low = " ".join(text.lower().replace(".", " ").split())
-    if "pictures and the voice" not in low or "synthetic" not in low:
+    if _first_where(text) or _verbs(text):
         return False
-    return _first_where(text) == "" and not _verbs(text)
+    if "pictures and the voice" in low and "synthetic" in low:
+        return True
+    picture = any(stem in low for stem in ("image", "picture", "photograph", "photo"))
+    drawn = any(stem in low for stem in ("drawn", "illustration", "illustrated", "illustrative"))
+    not_a_photo = (
+        "not a photograph" in low
+        or "not a photo" in low
+        or "nothing here is a photograph" in low
+        or "no photograph" in low
+        or "photograph of anyone" in low
+        or "photo of anyone" in low
+    )
+    not_a_person = "not a real person" in low
+    if picture and (drawn or not_a_photo or not_a_person or "synthetic" in low):
+        return True
+    return "synthetic" in low and ("voice" in low or "reconstruction" in low or not_a_person)
 
 
 def _who(text: str) -> str:
@@ -344,8 +364,8 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
     """Turn narration into shots. A failed shot is logged and retried from its own words.
 
     An empty line keeps the single planned shot, so a still with no narration still renders.
-    The synthetic-picture disclosure has no place and no verb. It becomes a title card and
-    does not abort the film. Any other line that names no place and no action is a failure.
+    A picture disclaimer has no place and no verb. It becomes a title card and does not abort
+    the film. Any other line that names no place and no action is a failure.
     It is not replaced with a generic room.
     """
     text = " ".join(str(narration or "").split())
