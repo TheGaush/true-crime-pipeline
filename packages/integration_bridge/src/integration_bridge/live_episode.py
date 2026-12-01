@@ -26,8 +26,8 @@ from integration_bridge.mvp_slice import REPO, screen_narration
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 SCENE_COUNT = 6
-VOICE = "Kore"
-VOICE_STYLE = "calm documentary narrator, measured pace, clear American English"
+VOICE = "Charon"
+VOICE_STYLE = "calm male documentary narrator, measured pace, clear American English"
 IMAGE_MODEL = "gemini-3.1-flash-lite-image"
 TTS_MODEL = "gemini-3.8-flash-tts"
 DISCLOSURE = "The pictures and the voice in this film are synthetic."
@@ -108,17 +108,22 @@ def run_live(
         )
     else:
         print(
-            f"Building a cinematic scene for each line with Blender ({blender_bin}). Saved voices are reused.",
+            f"Building a cinematic scene for each line with Blender ({blender_bin}). "
+            f"The voice is the male narrator {VOICE}. Saved female recordings are not reused.",
             flush=True,
         )
     clips: list[Path] = []
     spoken = 0
     for index, scene in enumerate(scenes, start=1):
-        voice = out_dir / f"scene-{index}.wav"
+        voice = _voice_path(out_dir, index)
         if _long_enough(voice):
-            print(f"Scene {index} of {SCENE_COUNT}: using the voice already saved.", flush=True)
+            print(f"Scene {index} of {SCENE_COUNT}: using the male voice already saved.", flush=True)
         else:
-            print(f"Scene {index} of {SCENE_COUNT}: speaking the line.", flush=True)
+            print(
+                f"Scene {index} of {SCENE_COUNT}: speaking the line with the male voice {VOICE}. "
+                "A saved female recording is not reused.",
+                flush=True,
+            )
             voice.write_bytes(narrate(transport, gemini, scene["narration"]))
             spoken += 1
         if stills:
@@ -340,6 +345,11 @@ def illustrate(post, api_key: str, prompt: str) -> bytes:
     if "png" not in mime and not data.startswith(b"\x89PNG") and "jpeg" not in mime and not data.startswith(b"\xff\xd8"):
         raise LiveError(f"Gemini returned {kind or mime or 'an empty body'} instead of a picture.")
     return data
+
+
+def _voice_path(out_dir: Path, index: int) -> Path:
+    """A male recording. scene-N.wav is the old female file and is never read."""
+    return out_dir / f"scene-{index}-{VOICE.lower()}.wav"
 
 
 def narrate(post, api_key: str, text: str) -> bytes:
