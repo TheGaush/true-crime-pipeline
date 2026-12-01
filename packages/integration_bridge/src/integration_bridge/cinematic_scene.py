@@ -1,8 +1,8 @@
 """Blender entry for one designed documentary shot. Run this file with Blender, not Python.
 
 Each spoken line arrives as a place, an action, a shot size, and a light. The place is
-built as a set: a porch, a street, an office, or a small studio. A person stands in it
-and does the action. The camera is sized to that subject and moves toward it.
+built as a set: a porch, a street, an office, or a small studio. A posed CC0 figure
+stands in it. The camera is sized to that subject and moves toward it.
 
 Flags, unchanged so blender_scene.py can launch this file:
   --out --seconds --kit --fps --samples --width --height --frame --heading --line
@@ -102,7 +102,9 @@ for look_name in ("AgX - Base Contrast", "None", "AgX - Medium Contrast"):
         continue
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HDRI = os.path.join(HERE, "assets", "night_1k.hdr")
+ASSETS = os.path.join(HERE, "assets")
+HDRI = os.path.join(ASSETS, "night_1k.hdr")
+_gltf_ready = False
 
 
 def set_input(node, names, value):
@@ -400,6 +402,43 @@ def animate(head, left, right, doing):
         key_rot(right, end, (math.radians(-12), -0.2, -0.06))
 
 
+def enable_gltf():
+    global _gltf_ready
+    if _gltf_ready:
+        return
+    import addon_utils
+
+    addon_utils.enable("io_scene_gltf2")
+    _gltf_ready = True
+
+
+def place_figure(name, filename, origin, yaw):
+    """Drop a posed CC0 figure on the floor. The file faces -Y, which is toward the camera."""
+    enable_gltf()
+    path = os.path.join(ASSETS, filename)
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    root = empty(name, origin)
+    root.rotation_euler = (0.0, 0.0, yaw)
+    for obj in list(bpy.data.objects):
+        if obj in before or obj == root or obj.parent is not None:
+            continue
+        obj.parent = root
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+        obj.location = (0.0, 0.0, 0.0)
+    return root
+
+
+def cast(name, origin, yaw, doing, filename=None):
+    """Use a free posed figure for this action. The block person remains only if the file is missing."""
+    if filename is None:
+        filename = "mechanic.glb" if doing == "operate" else "coat_standing.glb"
+    if os.path.isfile(os.path.join(ASSETS, filename)):
+        return place_figure(name, filename, origin, yaw)
+    root, _hand = person(name, origin, yaw, doing)
+    return root
+
+
 def person(name, origin, yaw, doing):
     """A stylized investigator. Rounded clothing, a modeled face, feet on the floor."""
     root = empty(name, origin)
@@ -508,7 +547,7 @@ def desk_lamp(location):
 
 def chair(location):
     root = empty("Chair", location)
-    part("Seat", root, (0.0, 0.0, 0.48), (0.46, 0.46, 0.05), WOOD, bevel=0.008)
+    part("Seat", root, (0.0, 0.0, 0.42), (0.46, 0.46, 0.05), WOOD, bevel=0.008)
     part("Back", root, (0.0, 0.2, 0.86), (0.46, 0.04, 0.55), WOOD, bevel=0.008)
     for x_side in (-0.18, 0.18):
         for y_side in (-0.18, 0.18):
@@ -583,7 +622,8 @@ def porch_area(doing):
     mesh("sphere", "Porch bulb", (-0.25, -0.02, 2.36), (0.07, 0.07, 0.07), BULB, bevel=0.0)
     security_camera((-0.72, 0.08, 1.92))
     plant((1.45, -0.85, 0.2))
-    root, _hand = person("Investigator", (0.62, -1.25, 0.2), math.radians(28), doing)
+    # The coat figure faces the yard. A seated or crouching pose would not belong on the deck.
+    root = cast("Investigator", (0.55, -1.15, 0.2), math.radians(18), "watch")
     if doing == "file":
         folder(root, (0.18, -0.34, 0.98), (math.radians(75), 0.3, 0.5))
     mesh("plane", "Yard", (0.0, -1.5, 0.0), (18, 16, 1), YARD, bevel=0.0)
@@ -618,10 +658,11 @@ def office_shell():
 def office_set(doing):
     office_shell()
     work_desk((0.05, -0.35, 0.0))
-    chair((1.25, 0.15, 0.0))
     desk_lamp((-0.48, -0.2, 0.78))
     bookshelf((-2.15, 0.55, 0.0))
-    root, hand = person("Investigator", (0.12, -1.05, 0.0), math.radians(48), doing)
+    chair((1.35, 0.55, 0.0))
+    # Three-quarter view, facing the page, so the coat and the desk both read.
+    root = cast("Investigator", (0.72, -1.35, 0.0), math.radians(125), "watch")
     if doing == "weigh":
         document((-0.28, -0.22, 0.9), (math.radians(28), 0.0, math.radians(-8)))
         covered = document((0.32, -0.16, 0.9), (math.radians(28), 0.0, math.radians(10)))
@@ -688,7 +729,10 @@ def studio_set(doing):
     board = mesh("box", "Slate", (0.48, -0.15, 0.5), (0.22, 0.012, 0.1), SLATE, bevel=0.003)
     board.rotation_euler = (math.radians(70), 0.0, 0.0)
     caption("ILLUSTRATIVE", (0.48, -0.22, 0.5), 0.025, (math.radians(70), 0.0, 0.0), WHITE)
-    person("Investigator", (0.95, -0.55, 0.0), math.radians(-50), "watch")
+    if doing == "operate":
+        cast("Investigator", (1.15, -0.22, 0.0), math.radians(205), "operate")
+    else:
+        cast("Investigator", (0.95, -0.7, 0.0), math.radians(155), "watch")
     lamp = light("AREA", "Table lamp", (-0.15, -0.85, 1.7), 160, (1.0, 0.8, 0.55), 0.55)
     aim(lamp, (0.05, 0.05, 0.6))
 
@@ -730,8 +774,8 @@ def office_lights():
     background = world.node_tree.nodes["Background"]
     background.inputs["Color"].default_value = (0.01, 0.011, 0.014, 1.0)
     background.inputs["Strength"].default_value = 0.015
-    lamp = light("AREA", "Desk key", (-0.2, -0.55, 1.25), 150, (1.0, 0.75, 0.48), 0.85)
-    aim(lamp, (0.05, -0.7, 0.95))
+    lamp = light("AREA", "Desk key", (-0.15, -0.85, 1.55), 180, (1.0, 0.75, 0.48), 0.9)
+    aim(lamp, (0.45, -1.05, 1.2))
     window = light("AREA", "Window rim", (1.35, 0.7, 1.75), 28 if mood != "storm" else 12, (0.55, 0.7, 1.0), 0.8)
     aim(window, (0.0, -0.9, 1.3))
     fill = light("AREA", "Room fill", (-1.2, -2.2, 1.8), 10, (1.0, 0.9, 0.8), 1.4, shadow=False)
@@ -747,10 +791,10 @@ FRAMING = {
         "fstop": 5.6,
     },
     ("porch", "medium"): {
-        "start": (-2.7, -4.15, 1.72),
-        "end": (-1.85, -3.25, 1.58),
-        "look": (-0.05, -0.55, 1.4),
-        "lens": 36,
+        "start": (1.85, -4.05, 1.72),
+        "end": (1.15, -3.2, 1.58),
+        "look": (0.35, -0.85, 1.45),
+        "lens": 40,
         "fstop": 4.0,
     },
     ("porch", "close"): {
@@ -851,7 +895,7 @@ def build_shot():
         porch_area(action)
         exterior_lights()
     elif place == "studio":
-        studio_set("operate")
+        studio_set(action)
     else:
         office_set(action)
         office_lights()

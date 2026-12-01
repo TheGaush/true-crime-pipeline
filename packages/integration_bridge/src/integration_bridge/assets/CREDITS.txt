@@ -1,2 +1,7 @@
 night_1k.hdr — Dikhololo Night, 1k, by Poly Haven (https://polyhaven.com/a/dikhololo_night). CC0.
 Used as the night sky on exterior shots.
+
+coat_standing.glb, mechanic.glb — posed figures from the Low Poly Character Figures pack
+by 3DAssets (https://3dassets.dev/packs/low-poly-character-figures). CC0.
+coat_standing.glb is the civilian in a coat, used in the porch, street, and office.
+mechanic.glb is the crouching mechanic, used at the studio bench.
