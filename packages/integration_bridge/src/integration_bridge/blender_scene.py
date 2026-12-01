@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "14"
+CINEMATIC_VERSION = "15"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {
@@ -253,7 +253,7 @@ def _verbs(text: str) -> list[str]:
         add("open")
     if re.search(r"\benters?\b", low) or "goes inside" in low or "steps inside" in low:
         add("enter")
-    if re.search(r"\bcaptur", low):
+    if re.search(r"\bcaptur", low) or re.search(r"\brecords?\b", low):
         add("capture")
     if re.search(r"\bverif", low) or "authenticity" in low:
         add("verify")
@@ -265,6 +265,8 @@ def _verbs(text: str) -> list[str]:
         add("file")
     if re.search(r"\bsits?\b", low) or re.search(r"\bsitting\b", low):
         add("sit")
+    if re.search(r"\bholds?\b", low) or re.search(r"\bshows?\b", low) or re.search(r"\bframes?\b", low):
+        add("watch")
     return found
 
 
@@ -365,8 +367,8 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
 
     An empty line keeps the single planned shot, so a still with no narration still renders.
     A picture disclaimer has no place and no verb. It becomes a title card and does not abort
-    the film. Any other line that names no place and no action is a failure.
-    It is not replaced with a generic room.
+    the film. A line that names a place and no action is a view of that place. Any other line
+    that names no place and no action is a failure. It is not replaced with a generic room.
     """
     text = " ".join(str(narration or "").split())
     if not text:
@@ -384,6 +386,7 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
     logs: list[str] = []
     resolved: list[dict] = []
     last_who = ""
+    last_where = ""
     for beat in beats:
         if beat["who"]:
             last_who = beat["who"]
@@ -408,6 +411,7 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
                 f"objects={','.join(beat['objects']) or '-'} text={beat['text']}"
             )
             resolved.append(beat)
+            last_where = beat["where"]
             continue
         logs.append(
             f"SHOT_REJECT start={beat['start']:.3f} where={beat['where'] or '-'} "
@@ -421,6 +425,8 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
                 retried["where"] = "records"
             elif "folder" in retried["objects"] or "recording" in retried["objects"] or "clock" in retried["objects"]:
                 retried["where"] = "office"
+            elif retried["action"] and last_where and retried["text"].lower().startswith(("its ", "this ", "the same ")):
+                retried["where"] = last_where
         if not retried["action"]:
             if "redaction" in retried["objects"] or "statement" in retried["objects"]:
                 retried["action"] = "redact"
@@ -432,12 +438,15 @@ def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) ->
                 retried["action"] = "verify"
             elif "door" in retried["objects"] and "person" == retried["who"]:
                 retried["action"] = "walk"
+        if not retried["action"] and retried["where"]:
+            retried["action"] = "watch"
         if retried["where"] and retried["action"]:
             logs.append(
                 f"SHOT_REGENERATED start={retried['start']:.3f} where={retried['where']} "
                 f"action={retried['action']} who={retried['who'] or '-'} text={retried['text']}"
             )
             resolved.append(retried)
+            last_where = retried["where"]
             continue
         logs.append(
             f"SHOT_FAILED start={beat['start']:.3f} where={retried['where'] or '-'} "

@@ -1292,6 +1292,29 @@ def perform(payload):
             camera.keyframe_insert("location", frame=frame_start)
             camera.location = (0.75, -1.45, 1.18) if action == "redact" else (0.55, -1.25, 1.1)
             camera.keyframe_insert("location", frame=frame_end)
+        elif action == "watch":
+            outside = where in ("porch", "street")
+            if outside:
+                place_root(subject, (0.15, -1.35, 0.2), math.pi, frame_start)
+                play_clip(subject_arm, subject_clips, "Idle", frame_start, frame_end, hold=True)
+                look.location = (0.2, -2.4, 0.7) if where == "street" else (0.1, -1.5, 1.15)
+                camera.data.lens = 24 if where == "street" else 28
+                camera.location = (1.4, -8.6, 2.35) if where == "street" else (2.6, -4.8, 1.7)
+            else:
+                place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
+                play_clip(investigator_arm, investigator_clips, "Idle", frame_start, frame_end, hold=True)
+                look.location = (0.05, -0.45, 0.95)
+                camera.data.lens = 32
+                camera.location = (2.3, -3.3, 1.55)
+            look.keyframe_insert("location", frame=frame_start)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.data.keyframe_insert("lens", frame=frame_start)
+            camera.keyframe_insert("location", frame=frame_start)
+            if outside:
+                camera.location = (0.6, -7.8, 1.9) if where == "street" else (1.7, -3.8, 1.55)
+            else:
+                camera.location = (1.85, -2.9, 1.45)
+            camera.keyframe_insert("location", frame=frame_end)
         else:
             print(f"SHOT_FAILED action={action or '-'} where={where} reason=no performance for this verb", flush=True)
             raise RuntimeError(f"SHOT_FAILED action={action or '-'} where={where}")
