@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "10"
+CINEMATIC_VERSION = "11"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {
@@ -186,6 +187,225 @@ def plan_shot(narration: str, prompt: str, kit: str) -> dict[str, str]:
     return {"place": place, "action": action, "size": size, "light": light}
 
 
+_WHERE_STEMS = (
+    ("doorstep", "porch"),
+    ("porch", "porch"),
+    ("front door", "porch"),
+    ("door", "porch"),
+    ("house", "porch"),
+    ("sidewalk", "street"),
+    ("street", "street"),
+    ("redact", "records"),
+    ("statement", "records"),
+    ("sensitive", "records"),
+    ("investigat", "office"),
+    ("verif", "office"),
+    ("authenticity", "office"),
+    ("case file", "office"),
+    ("office", "office"),
+    ("desk", "office"),
+    ("footage", "porch"),
+    ("recording", "office"),
+)
+_OBJECT_STEMS = (
+    ("camera", "camera"),
+    ("door", "door"),
+    ("footage", "footage"),
+    ("recording", "recording"),
+    ("time", "clock"),
+    ("location", "place"),
+    ("statement", "statement"),
+    ("sensitive", "redaction"),
+    ("case file", "folder"),
+    ("fact", "page"),
+    ("house", "house"),
+)
+
+
+def _sentences(text: str) -> list[str]:
+    parts = re.split(r"(?<=[.!?])\s+", " ".join(text.split()))
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _first_where(text: str) -> str:
+    low = text.lower()
+    found = ""
+    found_at = 10**9
+    for stem, name in _WHERE_STEMS:
+        at = low.find(stem)
+        if at >= 0 and at < found_at:
+            found = name
+            found_at = at
+    return found
+
+
+def _verbs(text: str) -> list[str]:
+    low = text.lower()
+    found: list[str] = []
+
+    def add(name: str) -> None:
+        if name not in found:
+            found.append(name)
+
+    if re.search(r"\bwalk", low) or re.search(r"\bapproach", low):
+        add("walk")
+    if re.search(r"\bopens?\b", low):
+        add("open")
+    if re.search(r"\benters?\b", low) or "goes inside" in low or "steps inside" in low:
+        add("enter")
+    if re.search(r"\bcaptur", low):
+        add("capture")
+    if re.search(r"\bverif", low) or "authenticity" in low:
+        add("verify")
+    if re.search(r"\bremov", low) or re.search(r"\bredact", low):
+        add("redact")
+    if re.search(r"\bpreserv", low):
+        add("keep")
+    if "case file" in low or re.search(r"\borganiz", low) or "foundation" in low:
+        add("file")
+    if re.search(r"\bsits?\b", low) or re.search(r"\bsitting\b", low):
+        add("sit")
+    return found
+
+
+def _who(text: str) -> str:
+    low = text.lower()
+    if "investigator" in low:
+        return "investigator"
+    if re.search(r"\b(he|she|they|someone|person|man|woman)\b", low):
+        return "person"
+    if "camera" in low:
+        return "subject"
+    return ""
+
+
+def _objects(text: str) -> list[str]:
+    low = text.lower()
+    found = []
+    for stem, name in _OBJECT_STEMS:
+        if stem in low and name not in found:
+            found.append(name)
+    return found
+
+
+def plan_beats(narration: str, seconds: float) -> list[dict]:
+    """Split a spoken line into timed beats. One verb is one beat. No room is invented."""
+    sentences = _sentences(narration)
+    rows: list[dict] = []
+    for sentence in sentences:
+        actions = _verbs(sentence) or [""]
+        where = _first_where(sentence)
+        who = _who(sentence)
+        objects = _objects(sentence)
+        for action in actions:
+            rows.append(
+                {
+                    "text": sentence,
+                    "who": who,
+                    "where": where,
+                    "action": action,
+                    "objects": objects,
+                    "weight": max(1, len(sentence.split())) / len(actions),
+                }
+            )
+    if not rows:
+        return []
+    total = sum(row["weight"] for row in rows) or 1.0
+    span = max(2.0, float(seconds))
+    cursor = 0.0
+    beats = []
+    for row in rows:
+        duration = span * row["weight"] / total
+        beats.append(
+            {
+                "start": round(cursor, 3),
+                "end": round(cursor + duration, 3),
+                "text": row["text"],
+                "who": row["who"],
+                "where": row["where"],
+                "action": row["action"],
+                "objects": row["objects"],
+            }
+        )
+        cursor += duration
+    beats[-1]["end"] = round(span, 3)
+    return beats
+
+
+def resolve_performance(narration: str, seconds: float, plan: dict[str, str]) -> tuple[list[dict], list[str]]:
+    """Turn narration into shots. A failed shot is logged and retried from its own words.
+
+    An empty line keeps the single planned shot, so a still with no narration still renders.
+    A line that names no place and no action is a failure. It is not replaced with a generic room.
+    """
+    text = " ".join(str(narration or "").split())
+    if not text:
+        beat = {
+            "start": 0.0,
+            "end": round(max(2.0, float(seconds)), 3),
+            "text": "",
+            "who": "person",
+            "where": plan.get("place", ""),
+            "action": plan.get("action", ""),
+            "objects": [],
+        }
+        return [beat], [f"SHOT_OK start=0.000 where={beat['where']} action={beat['action']} who=person text=''"]
+    beats = plan_beats(text, seconds)
+    logs: list[str] = []
+    resolved: list[dict] = []
+    last_who = ""
+    for beat in beats:
+        if beat["who"]:
+            last_who = beat["who"]
+        elif last_who and beat["text"].lower().startswith("this "):
+            beat = dict(beat)
+            beat["who"] = last_who
+        if beat["where"] and beat["action"]:
+            logs.append(
+                f"SHOT_OK start={beat['start']:.3f} end={beat['end']:.3f} "
+                f"where={beat['where']} action={beat['action']} who={beat['who'] or '-'} "
+                f"objects={','.join(beat['objects']) or '-'} text={beat['text']}"
+            )
+            resolved.append(beat)
+            continue
+        logs.append(
+            f"SHOT_REJECT start={beat['start']:.3f} where={beat['where'] or '-'} "
+            f"action={beat['action'] or '-'} text={beat['text']}"
+        )
+        retried = dict(beat)
+        if not retried["where"]:
+            if "camera" in retried["objects"] or "footage" in retried["objects"] or "house" in retried["objects"]:
+                retried["where"] = "porch"
+            elif "statement" in retried["objects"] or "redaction" in retried["objects"] or "page" in retried["objects"]:
+                retried["where"] = "records"
+            elif "folder" in retried["objects"] or "recording" in retried["objects"] or "clock" in retried["objects"]:
+                retried["where"] = "office"
+        if not retried["action"]:
+            if "redaction" in retried["objects"] or "statement" in retried["objects"]:
+                retried["action"] = "redact"
+            elif "camera" in retried["objects"] or "footage" in retried["objects"]:
+                retried["action"] = "capture"
+            elif "folder" in retried["objects"]:
+                retried["action"] = "file"
+            elif "clock" in retried["objects"] or "recording" in retried["objects"]:
+                retried["action"] = "verify"
+            elif "door" in retried["objects"] and "person" == retried["who"]:
+                retried["action"] = "walk"
+        if retried["where"] and retried["action"]:
+            logs.append(
+                f"SHOT_REGENERATED start={retried['start']:.3f} where={retried['where']} "
+                f"action={retried['action']} who={retried['who'] or '-'} text={retried['text']}"
+            )
+            resolved.append(retried)
+            continue
+        logs.append(
+            f"SHOT_FAILED start={beat['start']:.3f} where={retried['where'] or '-'} "
+            f"action={retried['action'] or '-'} text={beat['text']}"
+        )
+        raise RuntimeError("Shot rejected and not regenerated.\n" + "\n".join(logs))
+    return resolved, logs
+
+
 def spoken_line(scene: dict) -> str:
     """The words this shot has to show: heading, narration, and picture sentence."""
     raw = " ".join(str(scene.get(key, "")) for key in ("heading", "narration", "image_prompt"))
@@ -213,6 +433,12 @@ def render_with_blender(
     out_file.parent.mkdir(parents=True, exist_ok=True)
     spoken = narration or line
     plan = plan_shot(spoken, prompt, kit if kit in KITS else "overview")
+    beats, shot_log = resolve_performance(spoken, max(2.0, seconds), plan)
+    for entry in shot_log:
+        print(entry, flush=True)
+    beats_path = out_file.with_suffix(".beats.json")
+    beats_path.write_text(json.dumps({"light": plan["light"], "beats": beats}, indent=2), encoding="utf8")
+    out_file.with_suffix(".shots.log").write_text("\n".join(shot_log) + "\n", encoding="utf8")
     command = [
         binary,
         "--background",
@@ -246,6 +472,8 @@ def render_with_blender(
         plan["size"],
         "--light",
         plan["light"],
+        "--beats-file",
+        str(beats_path),
     ]
     if frame is not None:
         command.extend(["--frame", str(frame)])

@@ -9,6 +9,7 @@ Flags, unchanged so blender_scene.py can launch this file:
   --place --action --size --light
 """
 
+import json
 import math
 import os
 import sys
@@ -52,6 +53,7 @@ if size not in ("wide", "medium", "close"):
     size = "medium"
 if mood not in ("night", "lamp", "storm"):
     mood = "night"
+beats_file = flag("--beats-file", "")
 if place in ("office", "records") and action == "reach":
     action = "read"
 if place != "studio" and action == "operate":
@@ -167,6 +169,15 @@ LEAF = material("Leaf", (0.05, 0.14, 0.06), 0.6, emission=0.04)
 POT = material("Pot", (0.16, 0.09, 0.06), 0.65, emission=0.04)
 WHITE = material("Slate text", (0.9, 0.9, 0.86), 0.4, emission=1.2)
 SLATE = material("Slate", (0.04, 0.045, 0.05), 0.4, emission=0.05)
+members = None
+
+
+def adopt(obj):
+    if members is not None and obj not in members:
+        members.append(obj)
+    return obj
+
+
 BOOKS = (
     material("Book a", (0.28, 0.1, 0.1), 0.55, emission=0.05),
     material("Book b", (0.1, 0.18, 0.28), 0.55, emission=0.05),
@@ -214,6 +225,7 @@ def mesh(kind, name, location, size, surface, rotation=(0.0, 0.0, 0.0), bevel=0.
             modifier.limit_method = "ANGLE"
             modifier.angle_limit = math.radians(40)
     data.materials.append(surface)
+    adopt(obj)
     try:
         with bpy.context.temp_override(active_object=obj, object=obj, selected_objects=[obj]):
             bpy.ops.object.shade_auto_smooth(angle=math.radians(50))
@@ -235,6 +247,7 @@ def light(kind, name, location, energy, color, size=0.6, shadow=True):
             lamp.data.size_y = size
     if kind == "SUN" and hasattr(lamp.data, "angle"):
         lamp.data.angle = math.radians(8)
+    adopt(lamp)
     return lamp
 
 
@@ -252,6 +265,7 @@ def empty(name, location, parent=None):
         obj.parent = parent
         obj.matrix_parent_inverse = Matrix.Identity(4)
     obj.location = location
+    adopt(obj)
     return obj
 
 
@@ -273,6 +287,13 @@ def hold_hidden(obj, hidden, frame):
     obj.hide_viewport = hidden
     obj.keyframe_insert(data_path="hide_render", frame=frame)
     obj.keyframe_insert(data_path="hide_viewport", frame=frame)
+    action = obj.animation_data.action if obj.animation_data else None
+    curves = list(getattr(action, "fcurves", []) or [])
+    for curve in curves:
+        if curve.data_path not in {"hide_render", "hide_viewport"}:
+            continue
+        for point in curve.keyframe_points:
+            point.interpolation = "CONSTANT"
 
 
 def blink(obj):
@@ -590,7 +611,7 @@ def plant(location):
     return root
 
 
-def porch_area(doing):
+def porch_area(doing, with_actor=True):
     """House front: wall, door, deck, posts, window, and the camera mounted there."""
     for index in range(10):
         mesh("box", f"Siding {index}", (0.1, 0.42, 0.38 + index * 0.22), (4.7, 0.1, 0.18), SIDING, bevel=0.0)
@@ -623,8 +644,8 @@ def porch_area(doing):
     security_camera((-0.72, 0.08, 1.92))
     plant((1.45, -0.85, 0.2))
     # The coat figure faces the yard. A seated or crouching pose would not belong on the deck.
-    root = cast("Investigator", (0.55, -1.15, 0.2), math.radians(18), "watch")
-    if doing == "file":
+    root = cast("Investigator", (0.55, -1.15, 0.2), math.radians(18), "watch") if with_actor else empty("Porch anchor", (0.55, -1.15, 0.2))
+    if doing == "file" and with_actor:
         folder(root, (0.18, -0.34, 0.98), (math.radians(75), 0.3, 0.5))
     mesh("plane", "Yard", (0.0, -1.5, 0.0), (18, 16, 1), YARD, bevel=0.0)
     return root
@@ -655,14 +676,14 @@ def office_shell():
     mesh("box", "Rug", (0.05, -0.85, 0.05), (2.1, 1.5, 0.012), MANILA, bevel=0.0)
 
 
-def office_set(doing):
+def office_set(doing, with_actor=True):
     office_shell()
     work_desk((0.05, -0.35, 0.0))
     desk_lamp((-0.48, -0.2, 0.78))
     bookshelf((-2.15, 0.55, 0.0))
     chair((1.35, 0.55, 0.0))
     # Three-quarter view, facing the page, so the coat and the desk both read.
-    root = cast("Investigator", (0.72, -1.35, 0.0), math.radians(125), "watch")
+    root = cast("Investigator", (0.72, -1.35, 0.0), math.radians(125), "watch") if with_actor else empty("Office anchor", (0.15, -1.15, 0.0))
     if doing == "weigh":
         document((-0.28, -0.22, 0.9), (math.radians(28), 0.0, math.radians(-8)))
         covered = document((0.32, -0.16, 0.9), (math.radians(28), 0.0, math.radians(10)))
@@ -767,6 +788,15 @@ def exterior_lights():
     aim(bounce, (0.4, -1.2, 1.7))
 
 
+def office_lamps():
+    lamp = light("AREA", "Desk key", (-0.15, -0.85, 1.55), 180, (1.0, 0.75, 0.48), 0.9)
+    aim(lamp, (0.45, -1.05, 1.2))
+    window = light("AREA", "Window rim", (1.35, 0.7, 1.75), 28 if mood != "storm" else 12, (0.55, 0.7, 1.0), 0.8)
+    aim(window, (0.0, -0.9, 1.3))
+    fill = light("AREA", "Room fill", (-1.2, -2.2, 1.8), 10, (1.0, 0.9, 0.8), 1.4, shadow=False)
+    aim(fill, (0.1, -0.8, 1.2))
+
+
 def office_lights():
     world = bpy.data.worlds.new("Room")
     scene.world = world
@@ -774,12 +804,7 @@ def office_lights():
     background = world.node_tree.nodes["Background"]
     background.inputs["Color"].default_value = (0.01, 0.011, 0.014, 1.0)
     background.inputs["Strength"].default_value = 0.015
-    lamp = light("AREA", "Desk key", (-0.15, -0.85, 1.55), 180, (1.0, 0.75, 0.48), 0.9)
-    aim(lamp, (0.45, -1.05, 1.2))
-    window = light("AREA", "Window rim", (1.35, 0.7, 1.75), 28 if mood != "storm" else 12, (0.55, 0.7, 1.0), 0.8)
-    aim(window, (0.0, -0.9, 1.3))
-    fill = light("AREA", "Room fill", (-1.2, -2.2, 1.8), 10, (1.0, 0.9, 0.8), 1.4, shadow=False)
-    aim(fill, (0.1, -0.8, 1.2))
+    office_lamps()
 
 
 FRAMING = {
@@ -884,6 +909,303 @@ def midpoint(start, end, blend):
     return tuple(start[index] + (end[index] - start[index]) * blend for index in range(3))
 
 
+def hide_group(objs, hidden, frame):
+    for obj in objs:
+        hold_hidden(obj, hidden, frame)
+
+
+def show_set(porch_objs, office_objs, which, frame):
+    hide_group(porch_objs, which != "porch", frame)
+    hide_group(office_objs, which == "porch", frame)
+
+
+ACTOR_CLIPS = {}
+
+
+def import_actor(filename, name, yaw):
+    """A rigged CC0 character. Clips stay with this import so two people do not share one action."""
+    path = os.path.join(ASSETS, filename)
+    if not os.path.isfile(path):
+        print(f"SHOT_REJECT actor={filename} reason=not in the local library", flush=True)
+        return None
+    enable_gltf()
+    before_objects = set(bpy.data.objects)
+    before_actions = set(bpy.data.actions)
+    bpy.ops.import_scene.gltf(filepath=path)
+    root = empty(name, (0.0, 0.0, 0.0))
+    root.scale = (0.54, 0.54, 0.54)
+    root.rotation_euler = (0.0, 0.0, yaw)
+    arm = None
+    for obj in list(bpy.data.objects):
+        if obj in before_objects:
+            continue
+        if obj.type == "ARMATURE":
+            arm = obj
+            obj.parent = root
+            obj.matrix_parent_inverse = Matrix.Identity(4)
+            obj.location = (0.0, 0.0, 0.0)
+        elif obj.type == "MESH" and obj.parent is None:
+            obj.hide_render = True
+            obj.hide_viewport = True
+    library = {}
+    for action in bpy.data.actions:
+        if action in before_actions:
+            continue
+        for stem in ("SitDown", "StandUp", "Walk_Carry", "Run_Carry", "PickUp", "Walk", "Idle", "Run"):
+            if action.name.startswith(stem + "_"):
+                library.setdefault(stem, action)
+                break
+    if arm is None or "Walk" not in library:
+        print(f"SHOT_REJECT actor={filename} reason=rig has no walk clip", flush=True)
+        return None
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    arm.animation_data.action = None
+    root["arm"] = arm.name
+    ACTOR_CLIPS[arm.name] = library
+    return root
+
+
+def actor_nodes(root):
+    nodes = []
+
+    def walk(obj):
+        nodes.append(obj)
+        for child in obj.children:
+            walk(child)
+
+    walk(root)
+    return nodes
+
+
+def clip_library(root):
+    arm = bpy.data.objects[root["arm"]]
+    return arm, ACTOR_CLIPS[arm.name]
+
+
+def play_clip(arm, library, stem, frame_start, frame_end, hold=False):
+    action = library.get(stem)
+    if action is None:
+        print(f"SHOT_REJECT clip={stem} reason=not in this rig", flush=True)
+        return False
+    if arm.animation_data is None:
+        arm.animation_data_create()
+    track = arm.animation_data.nla_tracks.get("Performance")
+    if track is None:
+        track = arm.animation_data.nla_tracks.new()
+        track.name = "Performance"
+    start = max(1, int(frame_start))
+    strip = track.strips.new(stem, start, action)
+    length = max(1.0, float(action.frame_range[1] - action.frame_range[0]))
+    if hold:
+        strip.extrapolation = "HOLD"
+        strip.scale = 1.0
+    else:
+        strip.repeat = max(1.0, (max(start + 1, int(frame_end)) - start) / length)
+    return True
+
+
+def beat_frames(beat):
+    start = max(1, int(round(float(beat["start"]) * fps)) + 1)
+    end = max(start + 1, int(round(float(beat["end"]) * fps)) + 1)
+    return start, min(scene.frame_end, end)
+
+
+def place_root(root, location, yaw, frame):
+    root.location = location
+    root.rotation_euler = (0.0, 0.0, yaw)
+    root.keyframe_insert("location", frame=frame)
+    root.keyframe_insert("rotation_euler", frame=frame)
+
+
+def swing_door(frame_start, frame_end):
+    door = bpy.data.objects.get("Door")
+    if door is None:
+        print("SHOT_FAILED action=open reason=the porch has no door", flush=True)
+        return False
+    hinge = empty("Door hinge", (door.location.x - 0.48, door.location.y, door.location.z))
+    kept = door.matrix_world.copy()
+    door.parent = hinge
+    door.matrix_world = kept
+    hinge.rotation_euler = (0.0, 0.0, 0.0)
+    hinge.keyframe_insert("rotation_euler", frame=frame_start)
+    hinge.rotation_euler = (0.0, 0.0, math.radians(-75))
+    hinge.keyframe_insert("rotation_euler", frame=frame_end)
+    return True
+
+
+def perform(payload):
+    """Play each beat's action. A missing clip or a missing place fails the shot. No generic room."""
+    global members
+    beats = payload["beats"]
+    porch_objs = []
+    office_objs = []
+    members = porch_objs
+    porch_area("watch", with_actor=False)
+    if any(beat["where"] == "street" for beat in beats):
+        street_dressing()
+    exterior_lights()
+    moon = bpy.data.objects.get("Moon")
+    if moon in porch_objs:
+        porch_objs.remove(moon)
+    members = office_objs
+    office_set("watch", with_actor=False)
+    office_lamps()
+    page = bpy.data.objects.get("Document")
+    clock = empty("Clock", (-0.34, -0.28, 0.8))
+    part("Clock body", clock, (0.0, 0.0, 0.03), (0.14, 0.09, 0.035), BRASS, bevel=0.004)
+    part("Clock face", clock, (0.0, -0.02, 0.03), (0.09, 0.012, 0.07), PAPER, bevel=0.0)
+    hand = part("Clock hand", clock, (0.015, -0.03, 0.03), (0.05, 0.008, 0.008), INK, bevel=0.0)
+    held = folder(empty("Folder anchor", (0.0, 0.0, 0.0)), (-0.42, -0.32, 0.82), (0.0, 0.0, math.radians(8)))
+    bars = []
+    if page is not None:
+        for index, zed in enumerate((0.12, 0.04, -0.04)):
+            bar = part(f"Redaction {index}", page, (0.2, -0.016, zed), (0.16, 0.006, 0.022), INK, bevel=0.0)
+            bars.append(bar)
+    members = None
+    # Characters face -Y at rest. The porch walk faces the door, which is +Y.
+    subject = import_actor("casual_male.glb", "Subject", math.pi)
+    investigator = import_actor("suit_male.glb", "Investigator", math.pi)
+    if subject is None or investigator is None:
+        raise RuntimeError("SHOT_FAILED reason=rigged character missing from the local library")
+    porch_objs.extend(actor_nodes(subject))
+    office_objs.extend(actor_nodes(investigator))
+    subject_arm, subject_clips = clip_library(subject)
+    investigator_arm, investigator_clips = clip_library(investigator)
+    seated = False
+    bpy.ops.object.camera_add(location=(2.6, -5.6, 1.85))
+    camera = bpy.context.object
+    scene.camera = camera
+    camera.data.sensor_width = 36.0
+    camera.data.lens = 32
+    camera.data.clip_start = 0.05
+    camera.data.clip_end = 80.0
+    look = empty("Look", (0.2, -2.4, 1.3))
+    constraint = camera.constraints.new(type="TRACK_TO")
+    constraint.target = look
+    constraint.track_axis = "TRACK_NEGATIVE_Z"
+    constraint.up_axis = "UP_Y"
+    show_set(porch_objs, office_objs, "porch" if beats and beats[0]["where"] in ("porch", "street") else "office", 1)
+    for beat in beats:
+        frame_start, frame_end = beat_frames(beat)
+        where = beat["where"]
+        action = beat["action"]
+        print(
+            f"PERFORM start={beat['start']} where={where} action={action} who={beat.get('who') or '-'} "
+            f"frames={frame_start}-{frame_end} text={beat.get('text', '')}",
+            flush=True,
+        )
+        show_set(porch_objs, office_objs, "porch" if where in ("porch", "street") else "office", frame_start)
+        if action in ("walk", "capture"):
+            place_root(subject, (0.25, -3.55, 0.0), math.pi, frame_start)
+            place_root(subject, (0.12, -1.2, 0.2), math.pi, frame_end)
+            if not play_clip(subject_arm, subject_clips, "Walk", frame_start, frame_end, hold=False):
+                raise RuntimeError("SHOT_FAILED action=walk reason=rig has no walk clip")
+            look.location = (0.25, -3.2, 1.35)
+            look.keyframe_insert("location", frame=frame_start)
+            look.location = (0.12, -1.35, 1.4)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.location = (2.5, -5.5, 1.85)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.data.lens = 30
+            camera.data.keyframe_insert("lens", frame=frame_start)
+            camera.location = (1.55, -3.35, 1.62)
+            camera.keyframe_insert("location", frame=frame_end)
+        elif action == "open":
+            if not swing_door(frame_start, frame_end):
+                raise RuntimeError("SHOT_FAILED action=open reason=the porch has no door")
+            place_root(subject, (0.05, -1.15, 0.2), math.pi, frame_start)
+            if not play_clip(subject_arm, subject_clips, "Idle", frame_start, frame_end, hold=True):
+                raise RuntimeError("SHOT_FAILED action=open reason=rig has no idle clip")
+            look.location = (-0.2, -0.2, 1.15)
+            look.keyframe_insert("location", frame=frame_start)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.location = (1.4, -2.8, 1.45)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.location = (0.9, -2.15, 1.35)
+            camera.keyframe_insert("location", frame=frame_end)
+        elif action == "enter":
+            place_root(subject, (0.05, -1.15, 0.2), math.pi, frame_start)
+            place_root(subject, (-0.15, -0.25, 0.2), math.pi, frame_end)
+            if not play_clip(subject_arm, subject_clips, "Walk", frame_start, frame_end, hold=False):
+                raise RuntimeError("SHOT_FAILED action=enter reason=rig has no walk clip")
+            look.location = (0.0, -1.0, 1.3)
+            look.keyframe_insert("location", frame=frame_start)
+            look.location = (-0.1, -0.35, 1.3)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.location = (1.6, -3.2, 1.6)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.location = (1.1, -2.3, 1.5)
+            camera.keyframe_insert("location", frame=frame_end)
+        elif action in ("verify", "sit"):
+            place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
+            if not play_clip(investigator_arm, investigator_clips, "SitDown", frame_start, frame_end, hold=True):
+                raise RuntimeError("SHOT_FAILED action=verify reason=rig has no sit clip")
+            seated = True
+            hand.rotation_euler = (0.0, 0.0, math.radians(-40))
+            hand.keyframe_insert("rotation_euler", frame=frame_start)
+            hand.rotation_euler = (0.0, 0.0, math.radians(50))
+            hand.keyframe_insert("rotation_euler", frame=frame_end)
+            look.location = (0.05, -0.85, 1.0)
+            look.keyframe_insert("location", frame=frame_start)
+            look.location = (-0.05, -0.55, 0.95)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.location = (2.15, -3.15, 1.55)
+            camera.data.lens = 32
+            camera.data.keyframe_insert("lens", frame=frame_start)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.location = (1.7, -2.7, 1.45)
+            camera.keyframe_insert("location", frame=frame_end)
+        elif action == "file":
+            if not seated:
+                place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
+                if not play_clip(investigator_arm, investigator_clips, "Idle", frame_start, frame_end, hold=True):
+                    raise RuntimeError("SHOT_FAILED action=file reason=rig has no idle clip")
+            held.location = (-0.42, -0.55, 0.9)
+            held.rotation_euler = (math.radians(70), 0.1, 0.2)
+            held.keyframe_insert("location", frame=frame_start)
+            held.keyframe_insert("rotation_euler", frame=frame_start)
+            held.location = (0.12, -0.22, 0.84)
+            held.rotation_euler = (0.0, 0.0, math.radians(-6))
+            held.keyframe_insert("location", frame=frame_end)
+            held.keyframe_insert("rotation_euler", frame=frame_end)
+            look.location = (0.0, -0.7, 0.95)
+            look.keyframe_insert("location", frame=frame_start)
+            look.location = (0.08, -0.4, 0.9)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.location = (2.05, -3.0, 1.5)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.location = (1.75, -2.7, 1.42)
+            camera.keyframe_insert("location", frame=frame_end)
+        elif action in ("redact", "keep"):
+            if not seated:
+                place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
+                play_clip(investigator_arm, investigator_clips, "SitDown", frame_start, frame_end, hold=True)
+            for bar in bars:
+                hold_hidden(bar, False, frame_start)
+                if action == "redact":
+                    bar.location.x = 0.16
+                    bar.keyframe_insert("location", frame=frame_start)
+                    bar.location.x = -0.02
+                    bar.keyframe_insert("location", frame=frame_end)
+            look.location = (0.02, -0.35, 0.95)
+            look.keyframe_insert("location", frame=frame_start)
+            look.location = (0.02, -0.25, 0.92)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.data.lens = 42 if action == "redact" else 50
+            camera.data.keyframe_insert("lens", frame=frame_start)
+            camera.location = (1.15, -1.95, 1.28) if action == "redact" else (0.85, -1.55, 1.18)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.location = (0.75, -1.45, 1.18) if action == "redact" else (0.55, -1.25, 1.1)
+            camera.keyframe_insert("location", frame=frame_end)
+        else:
+            print(f"SHOT_FAILED action={action or '-'} where={where} reason=no performance for this verb", flush=True)
+            raise RuntimeError(f"SHOT_FAILED action={action or '-'} where={where}")
+    for bar in bars:
+        hold_hidden(bar, True, 1)
+    return camera
+
+
 def build_shot():
     """Build the place this line names, put the action in it, and frame that subject."""
     print(f"Shot place={place} action={action} size={size} light={mood}", flush=True)
@@ -931,7 +1253,10 @@ def build_shot():
     return camera
 
 
-build_shot()
+if beats_file and os.path.isfile(beats_file):
+    perform(json.load(open(beats_file, encoding="utf8")))
+else:
+    build_shot()
 ease_all()
 bpy.context.view_layer.update()
 scene.render.filepath = out
