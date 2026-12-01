@@ -339,6 +339,25 @@ def test_clip_names_match_blender_4_and_blender_5():
     assert stem("Death") is None
 
 
+def test_a_wide_lens_line_watches_the_street_and_does_not_abort():
+    plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
+    beats, log = resolve_performance(
+        "A porch camera records in short loops, triggered by motion near the door. "
+        "Its wide lens holds the steps, the path, and a slice of street.",
+        12,
+        plan,
+    )
+    assert [beat["action"] for beat in beats] == ["capture", "watch"]
+    assert [beat["where"] for beat in beats] == ["porch", "street"]
+    assert all(line.startswith("SHOT_OK") for line in log)
+    quiet, quiet_log = resolve_performance("The street is empty tonight.", 4, plan)
+    assert quiet[0]["where"] == "street"
+    assert quiet[0]["action"] == "watch"
+    assert any(line.startswith("SHOT_REGENERATED") and "action=watch" in line for line in quiet_log)
+    with pytest.raises(RuntimeError, match="SHOT_FAILED"):
+        resolve_performance("Nothing named happens in this sentence.", 4, plan)
+
+
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
     binary = tmp_path / "blender"
     binary.write_text(
