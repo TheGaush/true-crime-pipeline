@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -114,18 +116,12 @@ def run_live(
         )
     clips: list[Path] = []
     spoken = 0
+    quota_note = ""
     for index, scene in enumerate(scenes, start=1):
-        voice = _voice_path(out_dir, index)
-        if _long_enough(voice):
-            print(f"Scene {index} of {SCENE_COUNT}: using the male voice already saved.", flush=True)
-        else:
-            print(
-                f"Scene {index} of {SCENE_COUNT}: speaking the line with the male voice {VOICE}. "
-                "A saved female recording is not reused.",
-                flush=True,
-            )
-            voice.write_bytes(narrate(transport, gemini, scene["narration"]))
-            spoken += 1
+        voice, spent, quota_note = _scene_voice(
+            out_dir, index, scene["narration"], transport, gemini, quota_note
+        )
+        spoken += spent
         if stills:
             image = take_picture(out_dir, index, scene, ask)
             clip = out_dir / f"scene-{index}.mp4"
@@ -350,6 +346,138 @@ def illustrate(post, api_key: str, prompt: str) -> bytes:
 def _voice_path(out_dir: Path, index: int) -> Path:
     """A male recording. scene-N.wav is the old female file and is never read."""
     return out_dir / f"scene-{index}-{VOICE.lower()}.wav"
+
+
+def _charon_cache(out_dir: Path, narration: str) -> Path:
+    """A Charon line kept beside the run folder, so deleting the run does not spend it again."""
+    digest = hashlib.sha256(f"{VOICE}\n{narration}".encode("utf8")).hexdigest()
+    return out_dir.with_name(out_dir.name + "-charon-cache") / f"{digest}.wav"
+
+
+def _voice_marker(voice: Path) -> str:
+    marker = voice.with_suffix(".source")
+    if not marker.is_file():
+        return "charon"
+    return marker.read_text(encoding="utf8").strip() or "charon"
+
+
+def _mark_voice(voice: Path, source: str) -> None:
+    voice.with_suffix(".source").write_text(source + "\n", encoding="utf8")
+
+
+def _quota_limited(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "429" in text or "rate limit" in text or "too_many_requests" in text or "too many requests" in text
+
+
+def _scene_voice(
+    out_dir: Path,
+    index: int,
+    narration: str,
+    post,
+    api_key: str,
+    quota_note: str,
+) -> tuple[Path, int, str]:
+    """Speak one line with Charon. A free-tier refusal uses a saved Charon line or a local male voice."""
+    voice = _voice_path(out_dir, index)
+    cached = _charon_cache(out_dir, narration)
+    if _long_enough(voice) and _voice_marker(voice) != "local":
+        print(f"Scene {index} of {SCENE_COUNT}: using the male voice already saved.", flush=True)
+        return voice, 0, quota_note
+    if _long_enough(cached):
+        voice.write_bytes(cached.read_bytes())
+        _mark_voice(voice, "charon")
+        print(
+            f"Scene {index} of {SCENE_COUNT}: using the Charon line already saved for these words. "
+            "Gemini was not called.",
+            flush=True,
+        )
+        return voice, 0, quota_note
+    if not quota_note:
+        print(
+            f"Scene {index} of {SCENE_COUNT}: speaking the line with the male voice {VOICE}. "
+            "A saved female recording is not reused.",
+            flush=True,
+        )
+        try:
+            spoken = narrate(post, api_key, narration)
+        except LiveError as exc:
+            if not _quota_limited(exc):
+                raise
+            quota_note = str(exc)
+            print(
+                "Gemini's free tier allows 10 Charon lines a day, and that limit is already used. "
+                "The remaining lines in this run will not be sent to Gemini. "
+                f"{quota_note}",
+                flush=True,
+            )
+        else:
+            voice.write_bytes(spoken)
+            _mark_voice(voice, "charon")
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            cached.write_bytes(spoken)
+            return voice, 1, quota_note
+    voice.write_bytes(_local_male_wav(narration))
+    _mark_voice(voice, "local")
+    print(
+        f"Scene {index} of {SCENE_COUNT}: a local male voice speaks this line so the film can continue. "
+        "It is not Charon. The saved female recording is not reused. "
+        "After the daily limit resets, the next run speaks this line with Charon.",
+        flush=True,
+    )
+    return voice, 0, quota_note
+
+
+def _local_male_wav(text: str) -> bytes:
+    """A male voice on this Mac. The saved female file is never opened."""
+    say = shutil.which("say")
+    if say:
+        for name in ("Daniel", "Alex", "Fred", "Ralph"):
+            wav = _say_wav(say, name, text)
+            if wav:
+                print(f"Local male voice: {name}.", flush=True)
+                return wav
+    espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+    if espeak:
+        wav = _espeak_wav(espeak, text)
+        if wav:
+            print("Local male voice: espeak.", flush=True)
+            return wav
+    raise LiveError(
+        "Gemini's free tier allows 10 Charon lines a day, and that limit is already used. "
+        "No local male voice was found, so this line was not spoken. "
+        "A paid upgrade was not used. Run the preview again after the limit resets."
+    )
+
+
+def _say_wav(say: str, voice: str, text: str) -> bytes | None:
+    with tempfile.TemporaryDirectory() as folder:
+        aiff = Path(folder) / "line.aiff"
+        wav = Path(folder) / "line.wav"
+        spoken = subprocess.run([say, "-v", voice, "-o", str(aiff), text], capture_output=True, text=True)
+        if spoken.returncode != 0 or not aiff.is_file():
+            return None
+        converted = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(aiff), "-ac", "1", "-ar", "24000", str(wav)],
+            capture_output=True,
+            text=True,
+        )
+        if converted.returncode != 0 or not _long_enough(wav):
+            return None
+        return wav.read_bytes()
+
+
+def _espeak_wav(espeak: str, text: str) -> bytes | None:
+    with tempfile.TemporaryDirectory() as folder:
+        wav = Path(folder) / "line.wav"
+        spoken = subprocess.run(
+            [espeak, "-v", "en+m3", "-w", str(wav), text],
+            capture_output=True,
+            text=True,
+        )
+        if spoken.returncode != 0 or not _long_enough(wav):
+            return None
+        return wav.read_bytes()
 
 
 def narrate(post, api_key: str, text: str) -> bytes:

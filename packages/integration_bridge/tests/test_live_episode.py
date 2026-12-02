@@ -438,7 +438,7 @@ def test_a_saved_female_recording_is_not_reused(tmp_path: Path, monkeypatch):
         return str(picture)
 
     run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask, blender_bin="")
-    assert voices == ["Charon"] * 6
+    assert voices == ["Charon", "Charon"]
     assert (tmp_path / "scene-1.wav").read_bytes() == female
     assert (tmp_path / "scene-1-charon.wav").is_file()
     source = Path(run_live.__code__.co_filename).read_text(encoding="utf8")
@@ -467,6 +467,68 @@ def test_a_saved_male_recording_is_reused(tmp_path: Path, monkeypatch):
     run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask, blender_bin="")
     assert "gemini-3.8-flash-tts" not in calls
     assert (tmp_path / "scene-1-charon.wav").read_bytes() == male
+
+
+def test_a_rate_limit_uses_a_local_male_voice_and_not_the_female_file(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini")
+    female = _wav()
+    (tmp_path / "live-run" / "scene-1.wav").parent.mkdir()
+    (tmp_path / "live-run" / "scene-1.wav").write_bytes(female)
+    local = _wav_tone(b"\x40\x00")
+    spoken: list[str] = []
+
+    def post(url, headers, body, timeout):
+        if "deepseek.com" in url:
+            return {"choices": [{"message": {"content": json.dumps({"scenes": _scenes()})}}]}
+        spoken.append(body.get("model", ""))
+        raise LiveError(
+            "generativelanguage.googleapis.com returned HTTP 429: "
+            "Rate limit exceeded for model gemini-3.8-flash-tts (limit: 10 requests per day on Free Tier)."
+        )
+
+    monkeypatch.setattr("integration_bridge.live_episode._local_male_wav", lambda text: local)
+    out = tmp_path / "live-run"
+    picture = tmp_path / "provided.png"
+    picture.write_bytes(_png())
+    run_live(out, TOPIC, post=post, env_dir=tmp_path, ask_image=lambda _message: str(picture), blender_bin="")
+    assert spoken == ["gemini-3.8-flash-tts"]
+    assert (out / "scene-1-charon.wav").read_bytes() == local
+    assert (out / "scene-1-charon.source").read_text(encoding="utf8").strip() == "local"
+    assert (out / "scene-1.wav").read_bytes() == female
+    assert (out / "master.mp4").is_file()
+    cache = tmp_path / "live-run-charon-cache"
+    assert not cache.exists()
+
+
+def test_a_charon_line_survives_deleting_the_run_folder(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini")
+    male = _wav()
+    calls: list[str] = []
+
+    def post(url, headers, body, timeout):
+        if "deepseek.com" in url:
+            return {"choices": [{"message": {"content": json.dumps({"scenes": _scenes()})}}]}
+        calls.append(body.get("model", ""))
+        encoded = base64.b64encode(male).decode("ascii")
+        return {"steps": [{"type": "model_output", "content": [{"type": "audio", "mime_type": "audio/wav", "data": encoded}]}]}
+
+    first = tmp_path / "live-run"
+    picture = tmp_path / "provided.png"
+    picture.write_bytes(_png())
+    run_live(first, TOPIC, post=post, env_dir=tmp_path, ask_image=lambda _message: str(picture), blender_bin="")
+    assert calls == ["gemini-3.8-flash-tts", "gemini-3.8-flash-tts"]
+    cache = tmp_path / "live-run-charon-cache"
+    assert len(list(cache.glob("*.wav"))) == 2
+    calls.clear()
+    import shutil
+
+    shutil.rmtree(first)
+    run_live(first, TOPIC, post=post, env_dir=tmp_path, ask_image=lambda _message: str(picture), blender_bin="")
+    assert calls == []
+    assert (first / "scene-1-charon.wav").read_bytes() == male
+    assert (first / "scene-1-charon.source").read_text(encoding="utf8").strip() == "charon"
 
 
 def test_enter_keeps_a_picture_already_saved(tmp_path: Path):
@@ -511,7 +573,7 @@ def test_live_episode_asks_for_each_picture_and_speaks_the_lines(tmp_path: Path,
 
     receipt = run_live(tmp_path, TOPIC, post=post, env_dir=tmp_path, ask_image=ask, blender_bin="")
     assert calls[0] == "deepseek-flash"
-    assert calls.count("gemini-3.8-flash-tts") == 6
+    assert calls.count("gemini-3.8-flash-tts") == 2
     assert "gemini-3.1-flash-lite-image" not in calls
     assert len(asked) == 7
     assert "Kind of image needed" in asked[0]
@@ -559,10 +621,14 @@ def _png() -> bytes:
 
 
 def _wav() -> bytes:
+    return _wav_tone(b"\x10\x00")
+
+
+def _wav_tone(sample: bytes) -> bytes:
     path = Path("/tmp/live-episode-line.wav")
     with wave.open(str(path), "wb") as handle:
         handle.setnchannels(1)
         handle.setsampwidth(2)
         handle.setframerate(16000)
-        handle.writeframes(b"\x10\x00" * 16000)
+        handle.writeframes(sample * 16000)
     return path.read_bytes()
