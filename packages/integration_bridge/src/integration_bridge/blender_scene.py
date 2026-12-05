@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "15"
+CINEMATIC_VERSION = "16"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {
@@ -253,7 +253,9 @@ def _verbs(text: str) -> list[str]:
         add("open")
     if re.search(r"\benters?\b", low) or "goes inside" in low or "steps inside" in low:
         add("enter")
-    if re.search(r"\bcaptur", low) or re.search(r"\brecords?\b", low):
+    if re.search(r"\bcaptur", low) or re.search(r"\brecords\b", low):
+        add("capture")
+    elif re.search(r"\brecord\b", low) and not re.search(r"\b(?:a|the) record\b", low):
         add("capture")
     if re.search(r"\bverif", low) or "authenticity" in low:
         add("verify")
@@ -275,12 +277,15 @@ def _is_disclosure(text: str) -> bool:
 
     The required sentence says the pictures and the voice are synthetic. A later line that
     only says the images are drawn, or that nothing is a photograph of a person, is the
-    same kind of disclaimer. A line that names a place or a verb is not a disclaimer.
+    same kind of disclaimer. So is a line that calls the film a diagram of process rather
+    than a record of people. A line that names a place or a verb is not a disclaimer.
     """
     low = " ".join(text.lower().replace(".", " ").split())
     if _first_where(text) or _verbs(text):
         return False
     if "pictures and the voice" in low and "synthetic" in low:
+        return True
+    if "diagram of process" in low or "rather than a record of" in low:
         return True
     picture = any(stem in low for stem in ("image", "picture", "photograph", "photo"))
     drawn = any(stem in low for stem in ("drawn", "illustration", "illustrated", "illustrative"))

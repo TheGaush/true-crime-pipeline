@@ -358,6 +358,36 @@ def test_a_wide_lens_line_watches_the_street_and_does_not_abort():
         resolve_performance("Nothing named happens in this sentence.", 4, plan)
 
 
+def test_a_process_diagram_line_is_a_card_and_the_scene_continues():
+    plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
+    beats, log = resolve_performance(
+        "The pictures and the voice in this film are synthetic. "
+        "Everything you are about to see is an illustration of how a porch camera and a redacted statement can become a case file. "
+        "Think of it as a diagram of process rather than a record of people.",
+        14,
+        plan,
+    )
+    assert [beat["action"] for beat in beats] == ["disclose", "redact", "file", "disclose"]
+    assert [beat["where"] for beat in beats] == ["card", "porch", "porch", "card"]
+    assert all(line.startswith("SHOT_OK") for line in log)
+    assert not any("SHOT_FAILED" in line or "SHOT_REJECT" in line for line in log)
+    diagram, diagram_log = resolve_performance(
+        "Think of it as a diagram of process rather than a record of people.",
+        4,
+        plan,
+    )
+    assert diagram[0]["where"] == "card"
+    assert diagram[0]["action"] == "disclose"
+    assert all(line.startswith("SHOT_OK") and "action=disclose" in line for line in diagram_log)
+    recorded, _recorded_log = resolve_performance(
+        "A porch camera records in short loops, triggered by motion near the door.",
+        4,
+        plan,
+    )
+    assert recorded[0]["action"] == "capture"
+    assert recorded[0]["where"] == "porch"
+
+
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
     binary = tmp_path / "blender"
     binary.write_text(
