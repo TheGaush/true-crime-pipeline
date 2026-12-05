@@ -388,6 +388,31 @@ def test_a_process_diagram_line_is_a_card_and_the_scene_continues():
     assert recorded[0]["where"] == "porch"
 
 
+def test_a_saved_clip_becomes_evidence_and_the_scene_continues():
+    plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
+    beats, log = resolve_performance(
+        "A porch camera is a small device with a fixed view and a timestamp. "
+        "It records continuously, overwriting old footage unless someone chooses to save a clip. "
+        "That saved clip becomes evidence only once a question is asked of it.",
+        18,
+        plan,
+    )
+    assert [beat["action"] for beat in beats] == ["capture", "capture", "capture"]
+    assert [beat["where"] for beat in beats] == ["porch", "porch", "porch"]
+    assert not any("SHOT_FAILED" in line for line in log)
+    assert any("SHOT_REGENERATED" in line and "saved clip" in line for line in log)
+    evidence, evidence_log = resolve_performance(
+        "That saved clip becomes evidence only once a question is asked of it.",
+        4,
+        plan,
+    )
+    assert evidence[0]["where"] == "porch"
+    assert evidence[0]["action"] == "capture"
+    assert any(line.startswith("SHOT_REGENERATED") for line in evidence_log)
+    with pytest.raises(RuntimeError, match="SHOT_FAILED"):
+        resolve_performance("Nothing named happens in this sentence.", 4, plan)
+
+
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
     binary = tmp_path / "blender"
     binary.write_text(
