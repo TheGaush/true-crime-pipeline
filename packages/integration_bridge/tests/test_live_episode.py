@@ -339,6 +339,41 @@ def test_clip_names_match_blender_4_and_blender_5():
     assert stem("Death") is None
 
 
+def test_a_later_beat_reuses_the_clip_already_playing():
+    source = (
+        Path(__file__).parents[1] / "src" / "integration_bridge" / "cinematic_scene.py"
+    ).read_text(encoding="utf8")
+    namespace = {}
+    exec(source[: source.index("try:\n    import bmesh")], namespace)
+    playing = namespace["clip_already_playing"]
+    trims = namespace["clip_trims"]
+    # Scene 3: the first office watch holds Idle past the next beat, which starts at frame 78.
+    idle = [{"stem": "Idle", "frame_start": 1.0, "frame_end": 161.0, "hold": True}]
+    assert playing(idle, "Idle", 78) == 0
+    assert trims(idle, 78) == [(0, 78)]
+    # A later beat of a different clip, still inside that Idle, makes room instead of stacking.
+    assert playing(idle, "SitDown", 100) is None
+    assert trims(idle, 100) == [(0, 100)]
+    long_idle = [{"stem": "Idle", "frame_start": 1.0, "frame_end": 400.0, "hold": True}]
+    assert playing(long_idle, "SitDown", 211) is None
+    assert trims(long_idle, 211) == [(0, 211)]
+    held = [{"stem": "Idle", "frame_start": 1.0, "frame_end": 40.0, "hold": True}]
+    assert playing(held, "Idle", 78) == 0
+    assert trims(held, 78) == []
+    walk = [{"stem": "Walk", "frame_start": 1.0, "frame_end": 78.0, "hold": False}]
+    assert playing(walk, "Walk", 78) is None
+    assert playing(walk, "Idle", 78) is None
+    assert trims(walk, 78) == []
+    replaced = [
+        {"stem": "Idle", "frame_start": 1.0, "frame_end": 78.0, "hold": True},
+        {"stem": "SitDown", "frame_start": 78.0, "frame_end": 140.0, "hold": True},
+    ]
+    assert playing(replaced, "Idle", 100) is None
+    assert playing(replaced, "SitDown", 100) == 1
+    body = source[source.index("def play_clip") : source.index("def beat_frames")]
+    assert body.index("clip_already_playing") < body.index("clip_trims")
+
+
 def test_a_wide_lens_line_watches_the_street_and_does_not_abort():
     plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
     beats, log = resolve_performance(
