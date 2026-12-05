@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "18"
+CINEMATIC_VERSION = "19"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {

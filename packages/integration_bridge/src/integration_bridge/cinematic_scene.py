@@ -30,6 +30,44 @@ def clip_stem(action_name):
     return None
 
 
+def clip_already_playing(existing, stem, start):
+    """Index of the strip already playing this clip at start, or None.
+
+    The latest strip that begins at or before start is the one on screen. The same
+    clip is reused when that strip still occupies start, or when it is held and no
+    later strip has replaced it. A later beat must not stack a second copy.
+    """
+    start = max(1, int(start))
+    current = None
+    for index, strip in enumerate(existing):
+        if strip["frame_start"] > start:
+            continue
+        if current is None or strip["frame_start"] >= existing[current]["frame_start"]:
+            current = index
+    if current is None:
+        return None
+    strip = existing[current]
+    if strip["stem"] != stem:
+        return None
+    if start < strip["frame_end"] or strip.get("hold"):
+        return current
+    return None
+
+
+def clip_trims(existing, start):
+    """Earlier strips that occupy start, as (index, frame_end) so a new clip can begin.
+
+    frame_end is the first frame the old strip must not occupy. A strip that already
+    ends at start is left alone.
+    """
+    start = max(1, int(start))
+    trims = []
+    for index, strip in enumerate(existing):
+        if strip["frame_start"] < start < strip["frame_end"]:
+            trims.append((index, start))
+    return trims
+
+
 try:
     import bmesh
     import bpy
@@ -1016,6 +1054,47 @@ def clip_library(root):
     return arm, ACTOR_CLIPS[arm.name]
 
 
+def _strip_end(strip, frame_end):
+    """End a strip on frame_end so the next strip has room. frame_end is exclusive."""
+    target = float(frame_end)
+    if target <= float(strip.frame_start):
+        target = float(strip.frame_start) + 1.0
+    try:
+        strip.frame_end = target
+        return
+    except (AttributeError, TypeError, RuntimeError):
+        pass
+    span = max(1e-6, float(strip.frame_end) - float(strip.frame_start))
+    desired = max(1e-6, target - float(strip.frame_start))
+    strip.scale = float(getattr(strip, "scale", 1.0)) * (desired / span)
+
+
+def _strip_rows(track):
+    rows = []
+    for strip in track.strips:
+        rows.append(
+            {
+                "stem": clip_stem(strip.name) or strip.name,
+                "frame_start": float(strip.frame_start),
+                "frame_end": float(strip.frame_end),
+                "hold": getattr(strip, "extrapolation", "NOTHING") in ("HOLD", "HOLD_FORWARD"),
+            }
+        )
+    return rows
+
+
+def _add_strip(track, stem, start, action):
+    try:
+        return track.strips.new(stem, start, action)
+    except RuntimeError as exc:
+        if "strip" not in str(exc).lower():
+            raise
+        for strip in list(track.strips):
+            if float(strip.frame_start) < start and float(strip.frame_end) >= start:
+                _strip_end(strip, start)
+        return track.strips.new(stem, start, action)
+
+
 def play_clip(arm, library, stem, frame_start, frame_end, hold=False):
     action = library.get(stem)
     if action is None:
@@ -1032,7 +1111,19 @@ def play_clip(arm, library, stem, frame_start, frame_end, hold=False):
         track.name = "Performance"
     track.mute = False
     start = max(1, int(frame_start))
-    strip = track.strips.new(stem, start, action)
+    rows = _strip_rows(track)
+    playing = clip_already_playing(rows, stem, start)
+    if playing is not None:
+        if hold:
+            current = list(track.strips)[playing]
+            try:
+                current.extrapolation = "HOLD"
+            except (TypeError, RuntimeError, AttributeError):
+                pass
+        return True
+    for index, frame_end_at in clip_trims(rows, start):
+        _strip_end(list(track.strips)[index], frame_end_at)
+    strip = _add_strip(track, stem, start, action)
     slots = list(getattr(action, "slots", []) or [])
     if slots and hasattr(strip, "action_slot"):
         try:
