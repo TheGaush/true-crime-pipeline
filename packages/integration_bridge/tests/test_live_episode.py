@@ -413,6 +413,48 @@ def test_a_saved_clip_becomes_evidence_and_the_scene_continues():
         resolve_performance("Nothing named happens in this sentence.", 4, plan)
 
 
+def test_unnamed_lines_keep_the_place_and_the_scene_continues():
+    plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
+    beats, log = resolve_performance(
+        "Investigators rarely watch every hour of footage. "
+        "They look for motion events, then narrow to the minutes that matter. "
+        "The question is which minutes are enough. "
+        "A redacted statement removes sensitive information while preserving the core facts. "
+        "What remains is the part a reader is allowed to see.",
+        24,
+        plan,
+    )
+    assert [beat["where"] for beat in beats] == [
+        "office",
+        "office",
+        "office",
+        "records",
+        "records",
+        "records",
+    ]
+    assert [beat["action"] for beat in beats] == [
+        "watch",
+        "watch",
+        "watch",
+        "redact",
+        "keep",
+        "keep",
+    ]
+    assert not any("SHOT_FAILED" in line for line in log)
+    assert any("SHOT_REGENERATED" in line and "minutes that matter" in line for line in log)
+    assert any("SHOT_REGENERATED" in line and "reader is allowed" in line for line in log)
+    opening, opening_log = resolve_performance(
+        "The question is which minutes are enough.",
+        4,
+        plan,
+    )
+    assert opening[0]["where"] == "office"
+    assert opening[0]["action"] == "watch"
+    assert any(line.startswith("SHOT_REGENERATED") for line in opening_log)
+    with pytest.raises(RuntimeError, match="SHOT_FAILED"):
+        resolve_performance("Nothing named happens in this sentence.", 4, plan)
+
+
 def test_blender_quit_is_success_when_the_picture_exists(tmp_path: Path):
     binary = tmp_path / "blender"
     binary.write_text(
