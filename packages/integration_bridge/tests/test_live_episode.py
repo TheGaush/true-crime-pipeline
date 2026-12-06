@@ -374,6 +374,123 @@ def test_a_later_beat_reuses_the_clip_already_playing():
     assert body.index("clip_already_playing") < body.index("clip_trims")
 
 
+def test_the_desk_stretch_stays_on_the_desk_and_plays_the_timeline():
+    source = (
+        Path(__file__).parents[1] / "src" / "integration_bridge" / "cinematic_scene.py"
+    ).read_text(encoding="utf8")
+    namespace = {}
+    exec(source[: source.index("try:\n    import bmesh")], namespace)
+    assert namespace["on_desk"](namespace["FOLDER_HOME"])
+    assert namespace["on_desk"](namespace["FOLDER_FILED"])
+    assert namespace["on_desk"](namespace["FOLDER_STACK"])
+    assert namespace["on_desk"](namespace["PEN_AT"])
+    assert namespace["on_desk"](namespace["PAGE_AT"])
+    assert namespace["FOLDER_HOME"][2] == namespace["FOLDER_FILED"][2]
+    assert namespace["clear_of_desk"](namespace["CLERK"])
+    for spec in namespace["OFFICE_SHOTS"].values():
+        assert namespace["shot_clears_the_room"](spec[0])
+    for spec in namespace["RECORDS_SHOTS"].values():
+        assert namespace["shot_clears_the_room"](spec[0])
+    assert namespace["room_of"]("records") == "records"
+    assert namespace["room_of"]("office") == "office"
+    assert namespace["room_of"]("street") == "street"
+    assert namespace["room_of"]("porch") == "porch"
+    assert namespace["room_of"]("studio") == "studio"
+    assert namespace["room_of"]("records") != namespace["room_of"]("office")
+    assert namespace["room_of"]("street") != namespace["room_of"]("porch")
+    assert "room_of(where)" in source[source.index("def show_room") :]
+    plan = {"place": "records", "action": "watch", "size": "medium", "light": "lamp"}
+    beats, log = resolve_performance(
+        "Gaps and contradictions in that timeline often matter more than the individual pieces. "
+        "A case file is not one dramatic reveal, but a stack of small, checkable facts. "
+        "Camera clips, redacted pages, and timelines are all labeled, dated, and preserved. "
+        "The file grows until the pieces can be read together.",
+        18,
+        plan,
+    )
+    assert [beat["action"] for beat in beats] == [
+        "timeline",
+        "file",
+        "redact",
+        "keep",
+        "timeline",
+        "file",
+    ]
+    assert [beat["where"] for beat in beats] == [
+        "records",
+        "office",
+        "records",
+        "records",
+        "records",
+        "records",
+    ]
+    assert not any("SHOT_FAILED" in line for line in log)
+    assert beats[-1]["end"] == 18
+    with pytest.raises(RuntimeError, match="SHOT_FAILED"):
+        resolve_performance("Nothing named happens in this sentence.", 4, plan)
+
+
+def test_the_script_plays_the_asked_actions_and_the_person_line_is_a_card():
+    plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
+    card, card_log = resolve_performance("No one here is a real person.", 4, plan)
+    assert card[0]["action"] == "disclose"
+    assert card[0]["where"] == "card"
+    assert all(line.startswith("SHOT_OK") for line in card_log)
+    played, played_log = resolve_performance(
+        "The only record is a short clip from the porch camera.",
+        4,
+        plan,
+    )
+    assert played[0]["action"] == "play"
+    assert played[0]["where"] == "porch"
+    assert all(line.startswith("SHOT_OK") for line in played_log)
+    saved, _saved_log = resolve_performance(
+        "That saved clip becomes evidence only once a question is asked of it.",
+        4,
+        plan,
+    )
+    assert saved[0]["action"] == "capture"
+    beats, log = resolve_performance(
+        "A witness wrote that a figure passed the lamp and did not stop. "
+        "The statement sits in the file with the name covered. "
+        "What remains is the path, the hour, and a door that stayed shut.",
+        18,
+        plan,
+    )
+    assert [beat["action"] for beat in beats] == ["write", "pass", "file", "sit", "cover", "shut"]
+    assert [beat["where"] for beat in beats] == ["porch", "porch", "records", "records", "records", "porch"]
+    assert not any("SHOT_FAILED" in line for line in log)
+    assert beats[-1]["end"] == 18
+    porch, _porch_log = resolve_performance(
+        "Just after ten fourteen at night, a silhouette crossed the porch. "
+        "The lamp over the door was lit. "
+        "The figure did not knock, did not speak, and did not look back. "
+        "It walked the length of the boards and was gone.",
+        16,
+        plan,
+    )
+    assert [beat["action"] for beat in porch] == [
+        "cross",
+        "light",
+        "knock",
+        "speak",
+        "lookback",
+        "walk",
+        "leave",
+    ]
+    assert {beat["where"] for beat in porch} == {"porch"}
+    heard, _heard_log = resolve_performance(
+        "First you hear the boards take the weight. Then a pause.",
+        6,
+        plan,
+    )
+    assert [beat["action"] for beat in heard] == ["hear", "weigh", "pause"]
+    hidden, _hidden_log = resolve_performance("The face stays hidden on purpose.", 4, plan)
+    assert hidden[0]["action"] == "hide"
+    with pytest.raises(RuntimeError, match="SHOT_FAILED"):
+        resolve_performance("Nothing named happens in this sentence.", 4, plan)
+
+
 def test_a_wide_lens_line_watches_the_street_and_does_not_abort():
     plan = {"place": "office", "action": "watch", "size": "medium", "light": "lamp"}
     beats, log = resolve_performance(
