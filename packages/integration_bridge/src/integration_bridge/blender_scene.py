@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 KITS = ("overview", "porch", "document", "merge", "desk", "scale")
-CINEMATIC_VERSION = "19"
+CINEMATIC_VERSION = "20"
 SCENE_FILE = Path(__file__).with_name("cinematic_scene.py")
 _PROMPT_BOILERPLATE = "no brand name."
 _KIT_PLACE = {
@@ -206,6 +206,7 @@ _WHERE_STEMS = (
     ("desk", "office"),
     ("footage", "porch"),
     ("recording", "office"),
+    ("lamp", "porch"),
 )
 _OBJECT_STEMS = (
     ("camera", "camera"),
@@ -254,7 +255,9 @@ def _verbs(text: str) -> list[str]:
         add("open")
     if re.search(r"\benters?\b", low) or "goes inside" in low or "steps inside" in low:
         add("enter")
-    if re.search(r"\bcaptur", low) or re.search(r"\brecords\b", low):
+    if "short clip" in low:
+        add("play")
+    elif re.search(r"\bcaptur", low) or re.search(r"\brecords\b", low):
         add("capture")
     elif re.search(r"\brecord\b", low) and not re.search(r"\b(?:a|the) record\b", low):
         add("capture")
@@ -264,15 +267,45 @@ def _verbs(text: str) -> list[str]:
         add("redact")
     if re.search(r"\bpreserv", low):
         add("keep")
-    if "case file" in low or re.search(r"\borganiz", low) or "foundation" in low:
+    if "case file" in low or re.search(r"\bfiles?\b", low) or re.search(r"\borganiz", low) or "foundation" in low:
         add("file")
+    if re.search(r"\btimelines?\b", low):
+        add("timeline")
     if re.search(r"\bsits?\b", low) or re.search(r"\bsitting\b", low):
         add("sit")
+    if re.search(r"\bcrossed\b", low) or re.search(r"\bcrosses\b", low):
+        add("cross")
+    if re.search(r"\blit\b", low):
+        add("light")
+    if re.search(r"\bknock", low):
+        add("knock")
+    if re.search(r"\bspeak", low) or re.search(r"\bspoke\b", low):
+        add("speak")
+    if "look back" in low:
+        add("lookback")
+    if "was gone" in low:
+        add("leave")
+    if re.search(r"\bhear\b", low) or re.search(r"\bheard\b", low):
+        add("hear")
+    if re.search(r"\bpause", low):
+        add("pause")
+    if re.search(r"\bwrote\b", low) or re.search(r"\bwritten\b", low) or re.search(r"\bwrites\b", low):
+        add("write")
+    if re.search(r"\bpassed\b", low):
+        add("pass")
+    if re.search(r"\bcovered\b", low):
+        add("cover")
+    if re.search(r"\bhidden\b", low):
+        add("hide")
+    if re.search(r"\bshut\b", low):
+        add("shut")
+    if re.search(r"\bweight\b", low) or re.search(r"\bweigh", low):
+        add("weigh")
     if (
         re.search(r"\bholds?\b", low)
         or re.search(r"\bshows?\b", low)
         or re.search(r"\bframes?\b", low)
-        or re.search(r"\blook", low)
+        or (re.search(r"\blook", low) and "look back" not in low)
         or re.search(r"\bnarrow", low)
         or re.search(r"\bwatch", low)
     ):
@@ -291,6 +324,8 @@ def _is_disclosure(text: str) -> bool:
     low = " ".join(text.lower().replace(".", " ").split())
     if _first_where(text) or _verbs(text):
         return False
+    if "no one here is a real person" in low:
+        return True
     if "pictures and the voice" in low and "synthetic" in low:
         return True
     if "diagram of process" in low or "rather than a record of" in low:
@@ -326,6 +361,9 @@ def _objects(text: str) -> list[str]:
     low = text.lower()
     found = []
     for stem, name in _OBJECT_STEMS:
+        # "timeline" is the case timeline, not the clock. "time" and "times" still are.
+        if stem == "time" and not re.search(r"\btimes?\b", low):
+            continue
         if stem in low and name not in found:
             found.append(name)
     return found

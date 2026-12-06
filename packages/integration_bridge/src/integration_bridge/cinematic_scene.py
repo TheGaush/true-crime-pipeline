@@ -68,6 +68,79 @@ def clip_trims(existing, start):
     return trims
 
 
+# The desktop is a slab whose top is 0.7825. Props sit on that surface.
+# The clerk stands to the left of it, on the floor, and the camera stays in
+# front of both so a later beat cannot jump into the wood or the ceiling.
+DESK_TOP = 0.7825
+FLOOR_Z = 0.04
+CLERK = (-0.95, -1.2, FLOOR_Z)
+PAGE_AT = (0.04, -0.28, DESK_TOP)
+FOLDER_HOME = (-0.34, -0.52, DESK_TOP + 0.011)
+FOLDER_FILED = (0.04, -0.52, DESK_TOP + 0.011)
+FOLDER_STACK = (0.04, -0.52, DESK_TOP + 0.028)
+PEN_AT = (0.38, -0.56, DESK_TOP + 0.004)
+LAMP_AT = (-0.55, -0.22, DESK_TOP)
+CLOCK_AT = (-0.46, -0.5, DESK_TOP)
+# at, look, lens. y is in front of the desk (desk front is -0.71); z is under the ceiling.
+OFFICE_SHOTS = {
+    "watch": ((1.15, -2.85, 1.55), (-0.35, -0.55, 1.0), 28),
+    "timeline": ((1.05, -2.7, 1.5), (-0.25, -0.5, 0.98), 30),
+    "file": ((0.95, -2.55, 1.42), (-0.3, -0.5, 0.98), 30),
+    # Stay with the file camera. A closer lens crops the clerk out of the shot.
+    "redact": ((0.98, -2.55, 1.44), (-0.28, -0.48, 0.97), 32),
+    "keep": ((1.02, -2.6, 1.46), (-0.3, -0.5, 0.98), 30),
+    "verify": ((1.05, -2.65, 1.48), (-0.3, -0.5, 0.98), 30),
+    "sit": ((1.05, -2.65, 1.48), (-0.3, -0.5, 0.98), 30),
+}
+# The file room is the same shell size, so the camera stays in that safe volume,
+# but it looks at the archive table rather than the office desk.
+RECORDS_SHOTS = {
+    "watch": ((1.15, -2.8, 1.55), (-0.2, -0.55, 0.98), 28),
+    "timeline": ((1.05, -2.7, 1.5), (-0.15, -0.5, 0.95), 30),
+    "file": ((0.98, -2.6, 1.46), (-0.1, -0.48, 0.94), 30),
+    "redact": ((0.95, -2.55, 1.44), (-0.05, -0.45, 0.92), 32),
+    "keep": ((1.05, -2.65, 1.48), (-0.15, -0.5, 0.96), 30),
+    "cover": ((0.95, -2.55, 1.44), (-0.05, -0.45, 0.92), 32),
+    "sit": ((1.1, -2.7, 1.5), (-0.1, -0.6, 0.98), 30),
+    "write": ((1.05, -2.65, 1.48), (-0.1, -0.5, 0.95), 30),
+    "verify": ((1.05, -2.65, 1.48), (-0.15, -0.5, 0.95), 30),
+}
+STUDIO_SHOTS = {
+    "watch": ((1.7, -2.6, 1.45), (0.1, 0.0, 0.7), 30),
+    "operate": ((1.5, -2.4, 1.35), (0.05, 0.05, 0.65), 32),
+}
+# The street camera stands in the road. It must not reuse the porch lens.
+STREET_SHOTS = {
+    "watch": ((0.4, -6.9, 1.75), (0.1, -1.0, 1.2), 28),
+}
+PORCH_PLAY = ((1.3, -2.9, 1.55), (-0.4, -0.2, 1.5), 36)
+
+
+def on_desk(point):
+    """True when a prop's origin is on the desktop, not above the room."""
+    x, y, z = point
+    return -0.68 <= x <= 0.78 and -0.71 <= y <= 0.01 and abs(z - DESK_TOP) <= 0.04
+
+
+def clear_of_desk(point):
+    """True when a person is not standing inside the desktop."""
+    x, y, _z = point
+    return not (-0.68 <= x <= 0.78 and -0.71 <= y <= 0.01)
+
+
+def shot_clears_the_room(at):
+    """A camera in front of the desk, inside the walls, and under the ceiling."""
+    x, y, z = at
+    return -2.0 < x < 2.0 and y < -1.15 and 1.05 < z < 2.2
+
+
+def room_of(where):
+    """Porch, street, office, records, and studio are different rooms."""
+    if where in ("porch", "street", "office", "records", "studio", "card"):
+        return where
+    return "office"
+
+
 try:
     import bmesh
     import bpy
@@ -346,14 +419,27 @@ def part(name, parent, location, size, surface, rotation=(0.0, 0.0, 0.0), bevel=
     return parent_local(obj, parent, location, rotation)
 
 
+def _action_curves(obj):
+    data = obj.animation_data
+    action_data = data.action if data else None
+    if action_data is None:
+        return []
+    curves = list(getattr(action_data, "fcurves", []) or [])
+    if curves:
+        return curves
+    try:
+        bag = action_data.layers[0].strips[0].channelbag(data.action_slot)
+        return list(bag.fcurves)
+    except (AttributeError, IndexError, TypeError, RuntimeError):
+        return []
+
+
 def hold_hidden(obj, hidden, frame):
     obj.hide_render = hidden
     obj.hide_viewport = hidden
     obj.keyframe_insert(data_path="hide_render", frame=frame)
     obj.keyframe_insert(data_path="hide_viewport", frame=frame)
-    action = obj.animation_data.action if obj.animation_data else None
-    curves = list(getattr(action, "fcurves", []) or [])
-    for curve in curves:
+    for curve in _action_curves(obj):
         if curve.data_path not in {"hide_render", "hide_viewport"}:
             continue
         for point in curve.keyframe_points:
@@ -595,34 +681,37 @@ def folder(parent, location, rotation=(math.radians(8), 0.2, 0.4)):
     return root
 
 
-def document(location, rotation, redact=False):
-    """A page lying in the scene. Redaction bars travel onto the lines."""
-    root = empty("Document", location)
-    root.rotation_euler = rotation
-    part("Page", root, (0.0, 0.0, 0.0), (0.34, 0.012, 0.46), PAPER, bevel=0.003)
-    for index in range(6):
-        width = 0.24 if index % 3 else 0.18
+def document(location, rotation=(math.radians(58), 0.0, math.radians(-6)), redact=False):
+    """A page whose bottom edge sits on the desk and leans toward the camera."""
+    tilt = math.radians(40)
+    yaw = rotation[2] if rotation else math.radians(-4)
+    # A little above the wood so the tilted face does not cut the desktop.
+    root = empty("Document", (location[0], location[1], DESK_TOP + 0.01))
+    root.rotation_euler = (tilt, 0.0, yaw)
+    # Local Z runs up the page from the contact point, so the bottom edge is on the wood.
+    part("Page", root, (0.0, 0.0, 0.2), (0.32, 0.008, 0.4), PAPER, bevel=0.002)
+    for index in range(5):
         part(
             f"Line {index}",
             root,
-            (-0.02 if index % 3 else 0.02, -0.01, 0.16 - index * 0.055),
-            (width, 0.006, 0.01),
+            (0.0, -0.0045, 0.12 + index * 0.05),
+            (0.16, 0.002, 0.006),
             INK,
             bevel=0.0,
         )
     if redact:
         end = scene.frame_end
-        for index, zed in enumerate((0.1, 0.0, -0.06)):
-            bar = part(f"Redaction {index}", root, (0.42, -0.016, zed), (0.2, 0.008, 0.028), INK, bevel=0.0)
+        for index, zed in enumerate((0.16, 0.26, 0.36)):
+            bar = part(f"Redaction {index}", root, (0.26, -0.012, zed), (0.2, 0.004, 0.018), INK, bevel=0.0)
             bar.keyframe_insert("location", frame=1)
-            bar.location = (0.0, -0.016, zed)
+            bar.location = (0.0, -0.012, zed)
             bar.keyframe_insert("location", frame=max(2, int(end * (0.45 + index * 0.16))))
     return root
 
 
 def desk_lamp(location):
-    root = empty("Desk lamp", location)
-    part("Lamp base", root, (0.0, 0.0, 0.02), (0.12, 0.12, 0.03), BRASS, bevel=0.006)
+    root = empty("Desk lamp", (location[0], location[1], DESK_TOP))
+    part("Lamp base", root, (0.0, 0.0, 0.015), (0.12, 0.12, 0.03), BRASS, bevel=0.006)
     part("Lamp stem", root, (0.0, 0.0, 0.18), (0.025, 0.025, 0.28), BRASS, kind="cyl", bevel=0.0)
     part("Lamp arm", root, (0.1, 0.0, 0.32), (0.22, 0.025, 0.025), BRASS, kind="cyl", bevel=0.0)
     part("Shade", root, (0.22, 0.0, 0.26), (0.16, 0.16, 0.1), METAL, kind="cone", bevel=0.0)
@@ -743,14 +832,14 @@ def office_shell():
 def office_set(doing, with_actor=True):
     office_shell()
     work_desk((0.05, -0.35, 0.0))
-    desk_lamp((-0.48, -0.2, 0.78))
+    desk_lamp(LAMP_AT)
     bookshelf((-2.15, 0.55, 0.0))
     chair((1.35, 0.55, 0.0))
     # Three-quarter view, facing the page, so the coat and the desk both read.
     root = cast("Investigator", (0.72, -1.35, 0.0), math.radians(125), "watch") if with_actor else empty("Office anchor", (0.15, -1.15, 0.0))
     if doing == "weigh":
-        document((-0.28, -0.22, 0.9), (math.radians(28), 0.0, math.radians(-8)))
-        covered = document((0.32, -0.16, 0.9), (math.radians(28), 0.0, math.radians(10)))
+        document((-0.28, -0.22, DESK_TOP), (math.radians(58), 0.0, math.radians(-8)))
+        covered = document((0.32, -0.16, DESK_TOP), (math.radians(58), 0.0, math.radians(10)))
         part("Cover", covered, (0.0, -0.02, 0.0), (0.28, 0.008, 0.36), COAT, bevel=0.0)
         mesh("box", "Scale base", (0.02, -0.15, 0.82), (0.16, 0.1, 0.03), BRASS, bevel=0.004)
         mesh("cyl", "Scale post", (0.02, -0.15, 0.98), (0.02, 0.02, 0.28), BRASS, bevel=0.0)
@@ -760,19 +849,62 @@ def office_set(doing, with_actor=True):
         beam.rotation_euler = (0.0, math.radians(8), 0.0)
         beam.keyframe_insert("rotation_euler", frame=scene.frame_end)
     else:
-        document((0.02, -0.18, 0.92), (math.radians(32), 0.0, math.radians(-4)), redact=(doing == "redact"))
+        document(PAGE_AT, (math.radians(58), 0.0, math.radians(-6)), redact=(doing == "redact"))
         if doing == "file":
             held = folder(root, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
             # Leave the person and slide the folder across the desktop.
             held.parent = None
             held.matrix_parent_inverse = Matrix.Identity(4)
-            held.location = (-0.35, -0.28, 0.84)
+            held.location = FOLDER_HOME
             held.rotation_euler = (0.0, 0.0, math.radians(-8))
             held.keyframe_insert("location", frame=1)
-            held.location = (0.18, -0.22, 0.84)
+            held.keyframe_insert("rotation_euler", frame=1)
+            held.location = FOLDER_FILED
             held.keyframe_insert("location", frame=max(2, int(scene.frame_end * 0.7)))
-    mesh("cyl", "Pen", (0.28, -0.42, 0.8), (0.012, 0.012, 0.16), INK, rotation=(0.0, math.radians(80), math.radians(20)), bevel=0.0)
+    mesh("box", "Pen", PEN_AT, (0.14, 0.012, 0.008), INK, bevel=0.0)
     return root
+
+
+def records_set():
+    """File room. Same footprint as the office, none of the desk props."""
+    office_shell()
+    mesh("box", "Archive top", (0.0, -0.45, 0.78), (1.7, 0.8, 0.05), TRIM, bevel=0.004)
+    for x_side in (-0.75, 0.75):
+        for y_side in (-0.75, -0.15):
+            mesh(
+                "box",
+                f"Archive leg {x_side} {y_side}",
+                (x_side, y_side, 0.38),
+                (0.06, 0.06, 0.72),
+                WOOD,
+                bevel=0.0,
+            )
+    bookshelf((-2.05, 0.45, 0.0))
+    chair((0.95, -1.05, 0.0))
+    mesh("box", "Statement page", (0.05, -0.42, 0.82), (0.36, 0.5, 0.008), PAPER, bevel=0.001)
+    for index in range(4):
+        mesh(
+            "box",
+            f"Record line {index}",
+            (0.05, -0.28 - index * 0.08, 0.828),
+            (0.22, 0.008, 0.003),
+            INK,
+            bevel=0.0,
+        )
+    lamp = light("AREA", "Archive light", (0.2, -1.7, 1.85), 150, (0.72, 0.8, 1.0), 0.9)
+    aim(lamp, (0.05, -0.42, 0.82))
+    return None
+
+
+def studio_stage():
+    """Stage for unplaced lines. Not the office and not a world swap."""
+    mesh("box", "Stage floor", (0.0, -0.4, 0.0), (6.0, 5.0, 0.06), FLOOR, bevel=0.0)
+    mesh("box", "Backdrop", (0.0, 1.3, 1.5), (6.0, 0.08, 3.0), WALL, bevel=0.0)
+    mesh("box", "Workbench", (0.0, 0.05, 0.42), (1.3, 0.7, 0.06), WOOD, bevel=0.006)
+    miniature((0.05, 0.08, 0.48))
+    cinema_camera((-0.28, -0.42, 0.62))
+    lamp = light("AREA", "Stage lamp", (-0.15, -0.85, 1.7), 140, (1.0, 0.8, 0.55), 0.55)
+    aim(lamp, (0.05, 0.05, 0.6))
 
 
 def miniature(origin):
@@ -1152,18 +1284,39 @@ def place_root(root, location, yaw, frame):
     root.keyframe_insert("rotation_euler", frame=frame)
 
 
-def swing_door(frame_start, frame_end):
+def _hinge_door():
     door = bpy.data.objects.get("Door")
     if door is None:
-        print("SHOT_FAILED action=open reason=the porch has no door", flush=True)
-        return False
+        return None
+    if door.parent is not None and door.parent.name.startswith("Door hinge"):
+        return door.parent
     hinge = empty("Door hinge", (door.location.x - 0.48, door.location.y, door.location.z))
     kept = door.matrix_world.copy()
     door.parent = hinge
     door.matrix_world = kept
+    return hinge
+
+
+def swing_door(frame_start, frame_end):
+    hinge = _hinge_door()
+    if hinge is None:
+        print("SHOT_FAILED action=open reason=the porch has no door", flush=True)
+        return False
     hinge.rotation_euler = (0.0, 0.0, 0.0)
     hinge.keyframe_insert("rotation_euler", frame=frame_start)
     hinge.rotation_euler = (0.0, 0.0, math.radians(-75))
+    hinge.keyframe_insert("rotation_euler", frame=frame_end)
+    return True
+
+
+def shut_door(frame_start, frame_end):
+    hinge = _hinge_door()
+    if hinge is None:
+        print("SHOT_FAILED action=shut reason=the porch has no door", flush=True)
+        return False
+    hinge.rotation_euler = (0.0, 0.0, math.radians(-50))
+    hinge.keyframe_insert("rotation_euler", frame=frame_start)
+    hinge.rotation_euler = (0.0, 0.0, 0.0)
     hinge.keyframe_insert("rotation_euler", frame=frame_end)
     return True
 
@@ -1224,37 +1377,77 @@ def perform(payload):
     if not beats:
         return disclosure_card("The pictures and the voice in this film are synthetic.")
     porch_objs = []
+    street_objs = []
     office_objs = []
+    records_objs = []
+    studio_objs = []
     members = porch_objs
     porch_area("watch", with_actor=False)
-    if any(beat["where"] == "street" for beat in beats):
-        street_dressing()
+    playback = mesh(
+        "box",
+        "Playback",
+        (-0.55, -0.55, 1.45),
+        (0.42, 0.02, 0.26),
+        PAPER,
+        bevel=0.002,
+    )
+    hold_hidden(playback, True, 1)
+    if playback in porch_objs:
+        porch_objs.remove(playback)
     exterior_lights()
     moon = bpy.data.objects.get("Moon")
     if moon in porch_objs:
         porch_objs.remove(moon)
+    members = street_objs
+    street_dressing()
     members = office_objs
     office_set("watch", with_actor=False)
     office_lamps()
     page = bpy.data.objects.get("Document")
-    clock = empty("Clock", (-0.34, -0.28, 0.8))
-    part("Clock body", clock, (0.0, 0.0, 0.03), (0.14, 0.09, 0.035), BRASS, bevel=0.004)
-    part("Clock face", clock, (0.0, -0.02, 0.03), (0.09, 0.012, 0.07), PAPER, bevel=0.0)
-    hand = part("Clock hand", clock, (0.015, -0.03, 0.03), (0.05, 0.008, 0.008), INK, bevel=0.0)
-    held = folder(empty("Folder anchor", (0.0, 0.0, 0.0)), (-0.42, -0.32, 0.82), (0.0, 0.0, math.radians(8)))
+    clock = empty("Clock", CLOCK_AT)
+    part("Clock body", clock, (0.0, 0.0, 0.018), (0.14, 0.09, 0.035), BRASS, bevel=0.004)
+    part("Clock face", clock, (0.0, -0.02, 0.02), (0.09, 0.012, 0.07), PAPER, bevel=0.0)
+    hand = part("Clock hand", clock, (0.015, -0.03, 0.02), (0.05, 0.008, 0.008), INK, bevel=0.0)
+    held = folder(empty("Folder anchor", (0.0, 0.0, 0.0)), FOLDER_HOME, (0.0, 0.0, math.radians(-6)))
     bars = []
     if page is not None:
-        for index, zed in enumerate((0.12, 0.04, -0.04)):
-            bar = part(f"Redaction {index}", page, (0.2, -0.016, zed), (0.16, 0.006, 0.022), INK, bevel=0.0)
+        for zed in (0.16, 0.26, 0.36):
+            # Just off the lines. show_set must not own these: it would unhide them with the room.
+            bar = part(f"Redaction {len(bars)}", page, (0.1, -0.005, zed), (0.14, 0.002, 0.012), INK, bevel=0.0)
+            if bar in office_objs:
+                office_objs.remove(bar)
             bars.append(bar)
+            hold_hidden(bar, True, 1)
+    members = records_objs
+    records_set()
+    record_folder = folder(empty("Record folder anchor", (0.0, 0.0, 0.0)), (-0.48, -0.58, 0.82), (0.0, 0.0, math.radians(-6)))
+    record_bars = []
+    for index, spot in enumerate(((-0.02, -0.22, 0.83), (0.02, -0.36, 0.83), (0.0, -0.5, 0.83))):
+        bar = mesh("box", f"Record bar {index}", (0.42, spot[1], spot[2]), (0.2, 0.028, 0.006), INK, bevel=0.0)
+        if bar in records_objs:
+            records_objs.remove(bar)
+        record_bars.append(bar)
+        hold_hidden(bar, True, 1)
+    ticks = []
+    for index in range(4):
+        tick = mesh(
+            "box",
+            f"Tick {index}",
+            (-0.55, -0.42, 0.83),
+            (0.07, 0.012, 0.006),
+            INK,
+            bevel=0.0,
+        )
+        ticks.append(tick)
+    members = studio_objs
+    studio_stage()
     members = None
     # Characters face -Y at rest. The porch walk faces the door, which is +Y.
+    # They stay out of the room lists so a records beat can still show the clerk.
     subject = import_actor("casual_male.glb", "Subject", math.pi)
     investigator = import_actor("suit_male.glb", "Investigator", math.pi)
     if subject is None or investigator is None:
         raise RuntimeError("SHOT_FAILED reason=rigged character missing from the local library")
-    porch_objs.extend(actor_nodes(subject))
-    office_objs.extend(actor_nodes(investigator))
     subject_arm, subject_clips = clip_library(subject)
     investigator_arm, investigator_clips = clip_library(investigator)
     seated = False
@@ -1270,7 +1463,93 @@ def perform(payload):
     constraint.target = look
     constraint.track_axis = "TRACK_NEGATIVE_Z"
     constraint.up_axis = "UP_Y"
-    show_set(porch_objs, office_objs, "porch" if beats and beats[0]["where"] in ("porch", "street") else "office", 1)
+    shown = {
+        "room": None,
+        "armed": False,
+        "clerk": False,
+        "folder": False,
+        "record_folder": False,
+        "files": 0,
+        "record_files": 0,
+        "ticks": False,
+        "hand": False,
+    }
+    def show_room(where, frame):
+        which = room_of(where)
+        visible = {which}
+        if which == "street":
+            visible.add("porch")
+        groups = (
+            ("porch", porch_objs),
+            ("street", street_objs),
+            ("office", office_objs),
+            ("records", records_objs),
+            ("studio", studio_objs),
+        )
+        for name, objs in groups:
+            hide_group(objs, name not in visible, frame)
+        hide_group(actor_nodes(subject), which not in ("porch", "street"), frame)
+        hide_group(actor_nodes(investigator), which not in ("office", "records", "studio"), frame)
+        hold_hidden(playback, True, frame)
+        if which != "office":
+            for bar in bars:
+                hold_hidden(bar, True, frame)
+        if which != "records":
+            for bar in record_bars:
+                hold_hidden(bar, True, frame)
+        if shown["room"] != which:
+            # A room change is a cut. The next shot frames that room from its own start.
+            shown["room"] = which
+            shown["armed"] = False
+            shown["clerk"] = False
+    def aim_shot(action, frame_start, frame_end):
+        table = {
+            "records": RECORDS_SHOTS,
+            "studio": STUDIO_SHOTS,
+            "street": STREET_SHOTS,
+        }.get(shown["room"], OFFICE_SHOTS)
+        at, target, lens = table.get(action) or table.get("watch") or OFFICE_SHOTS["watch"]
+        if not shown["armed"]:
+            camera.location = at
+            camera.keyframe_insert("location", frame=frame_start)
+            look.location = target
+            look.keyframe_insert("location", frame=frame_start)
+            camera.data.lens = lens
+            camera.data.keyframe_insert("lens", frame=frame_start)
+            shown["armed"] = True
+        camera.location = at
+        camera.keyframe_insert("location", frame=frame_end)
+        look.location = target
+        look.keyframe_insert("location", frame=frame_end)
+        camera.data.lens = lens
+        camera.data.keyframe_insert("lens", frame=frame_end)
+    def stand_clerk(frame_start, frame_end, clip="Idle"):
+        # Key the feet once, then hold. A later beat must not teleport the body.
+        if not shown["clerk"]:
+            place_root(investigator, CLERK, math.pi, frame_start)
+            shown["clerk"] = True
+        place_root(investigator, CLERK, math.pi, frame_end)
+        if play_clip(investigator_arm, investigator_clips, clip, frame_start, frame_end, hold=(clip == "Idle")):
+            return
+        if clip != "Idle" and play_clip(investigator_arm, investigator_clips, "Idle", frame_start, frame_end, hold=True):
+            return
+        raise RuntimeError("SHOT_FAILED reason=rig has no idle clip")
+    def porch_figure(start_at, end_at, frame_start, frame_end, clip="Walk", yaw=math.pi):
+        place_root(subject, start_at, yaw, frame_start)
+        place_root(subject, end_at, yaw, frame_end)
+        if not play_clip(subject_arm, subject_clips, clip, frame_start, frame_end, hold=(clip == "Idle")):
+            if not play_clip(subject_arm, subject_clips, "Idle", frame_start, frame_end, hold=True):
+                raise RuntimeError(f"SHOT_FAILED action={clip} reason=rig has no clip")
+        look.location = ((start_at[0] + end_at[0]) / 2, -1.2, 1.15)
+        look.keyframe_insert("location", frame=frame_start)
+        look.keyframe_insert("location", frame=frame_end)
+        camera.location = (2.1, -3.5, 1.6)
+        camera.data.lens = 28
+        camera.data.keyframe_insert("lens", frame=frame_start)
+        camera.keyframe_insert("location", frame=frame_start)
+        camera.location = (1.6, -3.1, 1.5)
+        camera.keyframe_insert("location", frame=frame_end)
+    show_room(beats[0]["where"] if beats else "office", 1)
     for beat in beats:
         frame_start, frame_end = beat_frames(beat)
         where = beat["where"]
@@ -1280,7 +1559,7 @@ def perform(payload):
             f"frames={frame_start}-{frame_end} text={beat.get('text', '')}",
             flush=True,
         )
-        show_set(porch_objs, office_objs, "porch" if where in ("porch", "street") else "office", frame_start)
+        show_room(where, frame_start)
         if action in ("walk", "capture"):
             place_root(subject, (0.25, -3.55, 0.0), math.pi, frame_start)
             place_root(subject, (0.12, -1.2, 0.2), math.pi, frame_end)
@@ -1323,66 +1602,147 @@ def perform(payload):
             camera.location = (1.1, -2.3, 1.5)
             camera.keyframe_insert("location", frame=frame_end)
         elif action in ("verify", "sit"):
-            place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
+            stand_clerk(frame_start, frame_end)
             if not play_clip(investigator_arm, investigator_clips, "SitDown", frame_start, frame_end, hold=True):
                 raise RuntimeError("SHOT_FAILED action=verify reason=rig has no sit clip")
             seated = True
-            hand.rotation_euler = (0.0, 0.0, math.radians(-40))
-            hand.keyframe_insert("rotation_euler", frame=frame_start)
+            if not shown["hand"]:
+                hand.rotation_euler = (0.0, 0.0, math.radians(-40))
+                hand.keyframe_insert("rotation_euler", frame=frame_start)
+                shown["hand"] = True
             hand.rotation_euler = (0.0, 0.0, math.radians(50))
             hand.keyframe_insert("rotation_euler", frame=frame_end)
-            look.location = (0.05, -0.85, 1.0)
-            look.keyframe_insert("location", frame=frame_start)
-            look.location = (-0.05, -0.55, 0.95)
-            look.keyframe_insert("location", frame=frame_end)
-            camera.location = (2.15, -3.15, 1.55)
-            camera.data.lens = 32
-            camera.data.keyframe_insert("lens", frame=frame_start)
-            camera.keyframe_insert("location", frame=frame_start)
-            camera.location = (1.7, -2.7, 1.45)
-            camera.keyframe_insert("location", frame=frame_end)
+            aim_shot(action, frame_start, frame_end)
+        elif action == "timeline":
+            stand_clerk(frame_start, frame_end)
+            for index, tick in enumerate(ticks):
+                if not shown["ticks"]:
+                    tick.keyframe_insert("location", frame=frame_start)
+                tick.location = (-0.24 + index * 0.16, -0.42, 0.83)
+                mark = frame_start + max(1, (frame_end - frame_start) * (index + 1) // 5)
+                tick.keyframe_insert("location", frame=min(frame_end, mark))
+            shown["ticks"] = True
+            if not shown["hand"]:
+                hand.rotation_euler = (0.0, 0.0, math.radians(-30))
+                hand.keyframe_insert("rotation_euler", frame=frame_start)
+                shown["hand"] = True
+            hand.rotation_euler = (0.0, 0.0, math.radians(35))
+            hand.keyframe_insert("rotation_euler", frame=frame_end)
+            aim_shot("timeline", frame_start, frame_end)
         elif action == "file":
-            if not seated:
-                place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
-                if not play_clip(investigator_arm, investigator_clips, "Idle", frame_start, frame_end, hold=True):
-                    raise RuntimeError("SHOT_FAILED action=file reason=rig has no idle clip")
-            held.location = (-0.42, -0.55, 0.9)
-            held.rotation_euler = (math.radians(70), 0.1, 0.2)
-            held.keyframe_insert("location", frame=frame_start)
-            held.keyframe_insert("rotation_euler", frame=frame_start)
-            held.location = (0.12, -0.22, 0.84)
-            held.rotation_euler = (0.0, 0.0, math.radians(-6))
-            held.keyframe_insert("location", frame=frame_end)
-            held.keyframe_insert("rotation_euler", frame=frame_end)
-            look.location = (0.0, -0.7, 0.95)
-            look.keyframe_insert("location", frame=frame_start)
-            look.location = (0.08, -0.4, 0.9)
-            look.keyframe_insert("location", frame=frame_end)
-            camera.location = (2.05, -3.0, 1.5)
-            camera.keyframe_insert("location", frame=frame_start)
-            camera.location = (1.75, -2.7, 1.42)
-            camera.keyframe_insert("location", frame=frame_end)
-        elif action in ("redact", "keep"):
-            if not seated:
-                place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
-                play_clip(investigator_arm, investigator_clips, "SitDown", frame_start, frame_end, hold=True)
-            for bar in bars:
+            stand_clerk(frame_start, frame_end, "PickUp")
+            if shown["room"] == "records":
+                shown["record_files"] += 1
+                piece = record_folder
+                home = (-0.48, -0.58, 0.82)
+                dest = (0.05, -0.58, 0.82) if shown["record_files"] == 1 else (0.05, -0.58, 0.85)
+                armed_key = "record_folder"
+            else:
+                shown["files"] += 1
+                piece = held
+                home = FOLDER_HOME
+                dest = FOLDER_FILED if shown["files"] == 1 else FOLDER_STACK
+                armed_key = "folder"
+            piece.rotation_euler = (0.0, 0.0, math.radians(-6))
+            if not shown[armed_key]:
+                piece.location = home
+                piece.keyframe_insert("location", frame=frame_start)
+                piece.keyframe_insert("rotation_euler", frame=frame_start)
+                shown[armed_key] = True
+            piece.location = dest
+            piece.keyframe_insert("location", frame=frame_end)
+            piece.keyframe_insert("rotation_euler", frame=frame_end)
+            aim_shot("file", frame_start, frame_end)
+        elif action in ("redact", "keep", "cover"):
+            stand_clerk(frame_start, frame_end)
+            sliding = record_bars if shown["room"] == "records" else bars
+            for bar in sliding:
                 hold_hidden(bar, False, frame_start)
-                if action == "redact":
-                    bar.location.x = 0.16
+                if action in ("redact", "cover"):
                     bar.keyframe_insert("location", frame=frame_start)
-                    bar.location.x = -0.02
+                    if shown["room"] == "records":
+                        bar.location.x = 0.05
+                    else:
+                        bar.location.x = 0.0
                     bar.keyframe_insert("location", frame=frame_end)
-            look.location = (0.02, -0.35, 0.95)
+            aim_shot("redact" if action == "cover" else action, frame_start, frame_end)
+        elif action == "cross":
+            porch_figure((1.15, -1.55, 0.2), (-1.15, -1.55, 0.2), frame_start, frame_end)
+        elif action == "pass":
+            porch_figure((-1.2, -1.55, 0.2), (1.15, -1.55, 0.2), frame_start, frame_end)
+        elif action == "leave":
+            porch_figure((0.1, -1.4, 0.2), (0.15, -3.6, 0.04), frame_start, frame_end)
+            for node in actor_nodes(subject):
+                hold_hidden(node, True, frame_end)
+        elif action == "knock":
+            porch_figure((0.15, -1.7, 0.2), (-0.15, -1.05, 0.2), frame_start, frame_end, clip="Idle")
+            shut_door(frame_start, frame_start + max(2, (frame_end - frame_start) // 3))
+        elif action == "speak":
+            porch_figure((-0.2, -1.35, 0.2), (-0.2, -1.2, 0.2), frame_start, frame_end, clip="Idle")
+        elif action == "lookback":
+            place_root(subject, (0.4, -1.6, 0.2), math.pi, frame_start)
+            place_root(subject, (0.7, -2.2, 0.2), 0.0, frame_end)
+            play_clip(subject_arm, subject_clips, "Walk", frame_start, frame_end, hold=False)
+            look.location = (0.5, -1.6, 1.2)
             look.keyframe_insert("location", frame=frame_start)
-            look.location = (0.02, -0.25, 0.92)
             look.keyframe_insert("location", frame=frame_end)
-            camera.data.lens = 42 if action == "redact" else 50
-            camera.data.keyframe_insert("lens", frame=frame_start)
-            camera.location = (1.15, -1.95, 1.28) if action == "redact" else (0.85, -1.55, 1.18)
+            camera.location = (2.0, -3.4, 1.55)
             camera.keyframe_insert("location", frame=frame_start)
-            camera.location = (0.75, -1.45, 1.18) if action == "redact" else (0.55, -1.25, 1.1)
             camera.keyframe_insert("location", frame=frame_end)
+        elif action in ("hear", "pause"):
+            porch_figure((0.1, -1.5, 0.2), (0.1, -1.5, 0.2), frame_start, frame_end, clip="Idle")
+        elif action == "light":
+            porch_figure((-0.3, -1.8, 0.2), (-0.3, -1.8, 0.2), frame_start, frame_end, clip="Idle")
+            bulb = bpy.data.objects.get("Porch bulb")
+            lamp = bpy.data.objects.get("Porch lamp")
+            if bulb is not None:
+                bulb.scale = (0.05, 0.05, 0.05)
+                bulb.keyframe_insert("scale", frame=frame_start)
+                bulb.scale = (1.0, 1.0, 1.0)
+                bulb.keyframe_insert("scale", frame=frame_end)
+            if lamp is not None:
+                lamp.data.energy = 5
+                lamp.data.keyframe_insert("energy", frame=frame_start)
+                lamp.data.energy = 220
+                lamp.data.keyframe_insert("energy", frame=frame_end)
+        elif action == "play":
+            porch_figure((1.15, -2.4, 0.2), (1.15, -2.4, 0.2), frame_start, frame_end, clip="Idle")
+            hold_hidden(playback, False, frame_start)
+            look.location = PORCH_PLAY[1]
+            camera.location = PORCH_PLAY[0]
+            camera.data.lens = PORCH_PLAY[2]
+            look.keyframe_insert("location", frame=frame_start)
+            look.keyframe_insert("location", frame=frame_end)
+            camera.keyframe_insert("location", frame=frame_start)
+            camera.keyframe_insert("location", frame=frame_end)
+            camera.data.keyframe_insert("lens", frame=frame_start)
+        elif action == "write":
+            if shown["room"] in ("records", "office", "studio"):
+                stand_clerk(frame_start, frame_end, "PickUp")
+                aim_shot("file", frame_start, frame_end)
+            else:
+                porch_figure((-0.85, -1.45, 0.2), (-0.7, -1.35, 0.2), frame_start, frame_end, clip="PickUp")
+        elif action == "hide":
+            for node in actor_nodes(subject):
+                hold_hidden(node, True, frame_start)
+            if shown["room"] in ("office", "records", "studio"):
+                stand_clerk(frame_start, frame_end)
+                aim_shot("watch", frame_start, frame_end)
+            else:
+                porch_figure((1.2, -2.2, 0.2), (1.2, -2.2, 0.2), frame_start, frame_end, clip="Idle")
+        elif action == "shut":
+            if not shut_door(frame_start, frame_end):
+                raise RuntimeError("SHOT_FAILED action=shut reason=the porch has no door")
+            porch_figure((0.85, -1.7, 0.2), (0.85, -1.7, 0.2), frame_start, frame_end, clip="Idle")
+        elif action == "weigh":
+            stand_clerk(frame_start, frame_end)
+            if not shown["hand"]:
+                hand.rotation_euler = (0.0, 0.0, math.radians(-20))
+                hand.keyframe_insert("rotation_euler", frame=frame_start)
+                shown["hand"] = True
+            hand.rotation_euler = (0.0, 0.0, math.radians(70))
+            hand.keyframe_insert("rotation_euler", frame=frame_end)
+            aim_shot("verify", frame_start, frame_end)
         elif action == "watch":
             outside = where in ("porch", "street")
             if outside:
@@ -1391,26 +1751,18 @@ def perform(payload):
                 look.location = (0.2, -2.4, 0.7) if where == "street" else (0.1, -1.5, 1.15)
                 camera.data.lens = 24 if where == "street" else 28
                 camera.location = (1.4, -8.6, 2.35) if where == "street" else (2.6, -4.8, 1.7)
-            else:
-                place_root(investigator, (0.08, -1.2, 0.0), math.pi, frame_start)
-                play_clip(investigator_arm, investigator_clips, "Idle", frame_start, frame_end, hold=True)
-                look.location = (0.05, -0.45, 0.95)
-                camera.data.lens = 32
-                camera.location = (2.3, -3.3, 1.55)
-            look.keyframe_insert("location", frame=frame_start)
-            look.keyframe_insert("location", frame=frame_end)
-            camera.data.keyframe_insert("lens", frame=frame_start)
-            camera.keyframe_insert("location", frame=frame_start)
-            if outside:
+                look.keyframe_insert("location", frame=frame_start)
+                look.keyframe_insert("location", frame=frame_end)
+                camera.data.keyframe_insert("lens", frame=frame_start)
+                camera.keyframe_insert("location", frame=frame_start)
                 camera.location = (0.6, -7.8, 1.9) if where == "street" else (1.7, -3.8, 1.55)
+                camera.keyframe_insert("location", frame=frame_end)
             else:
-                camera.location = (1.85, -2.9, 1.45)
-            camera.keyframe_insert("location", frame=frame_end)
+                stand_clerk(frame_start, frame_end)
+                aim_shot("watch", frame_start, frame_end)
         else:
             print(f"SHOT_FAILED action={action or '-'} where={where} reason=no performance for this verb", flush=True)
             raise RuntimeError(f"SHOT_FAILED action={action or '-'} where={where}")
-    for bar in bars:
-        hold_hidden(bar, True, 1)
     return camera
 
 
@@ -1424,12 +1776,14 @@ def build_shot():
     elif place == "porch":
         porch_area(action)
         exterior_lights()
+    elif place == "records":
+        records_set()
     elif place == "studio":
         studio_set(action)
     else:
         office_set(action)
         office_lights()
-    frame_place = {"records": "office", "street": "street", "porch": "porch", "studio": "studio"}.get(place, "office")
+    frame_place = {"street": "street", "porch": "porch", "studio": "studio"}.get(place, "office")
     spec = FRAMING.get((frame_place, size)) or FRAMING[(frame_place, "medium")]
     yaw = ((sum(ord(character) for character in line) % 5) - 2) * 0.05
     look = spec["look"]
